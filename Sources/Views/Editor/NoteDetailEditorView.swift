@@ -218,6 +218,9 @@ public struct NoteDetailEditorView: View {
                     .lineSpacing(4)
                     .padding(16)
                     .scrollContentBackground(.hidden)
+                    .background(InlinePictureLayer(content: editableContent, root: storageManager.rootURL,
+                                                   noteFolder: note.filePath?.deletingLastPathComponent(),
+                                                   onRemove: removeAttachment))
             }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
@@ -441,12 +444,6 @@ public struct NoteDetailEditorView: View {
                 }
             }
 
-            // Preview shows the pictures in the text already
-            if editorMode != .preview, !attachmentLinks.isEmpty {
-                Divider()
-                AttachmentStrip(links: attachmentLinks, root: storageManager.rootURL,
-                                noteFolder: note.filePath?.deletingLastPathComponent(), onRemove: removeAttachment)
-            }
             
             if !isFloating {
             Divider()
@@ -711,8 +708,6 @@ public struct NoteDetailEditorView: View {
         storedContent = note.content
     }
     
-    private var attachmentLinks: [Attachments.Link] { Attachments.links(in: editableContent) }
-
     private func addPicked() {
         let files = NoteAttachments.pick()
         insertPictureLinks(NoteAttachments.save(files: files, root: storageManager.rootURL))

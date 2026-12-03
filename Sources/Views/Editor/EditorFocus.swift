@@ -160,6 +160,11 @@ enum EditorFocus {
         }
     }
 
+    /// The note editor's text view in `window` while it shows `text`
+    static func noteTextView(in window: NSWindow?, showing text: String) -> NSTextView? {
+        editorTextView(in: window?.contentView, showing: text)
+    }
+
     private static func editorTextView(in view: NSView?, showing text: String) -> NSTextView? {
         guard let view else { return nil }
         if let textView = view as? NSTextView, textView.isEditable, !textView.isFieldEditor, textView.string == text {

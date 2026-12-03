@@ -96,7 +96,7 @@ final class AttachmentsTests: XCTestCase {
 /// Draws the note editor with a picture in its text, as opening such a note does
 final class AttachmentLayoutTests: XCTestCase {
     @MainActor
-    func testEditorWithAPictureLaysOut() throws {
+    func testPreviewWithAPictureLaysOut() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let png = NSBitmapImageRep(data: NSImage(size: NSSize(width: 64, height: 48), flipped: false) { rect in
@@ -105,13 +105,8 @@ final class AttachmentLayoutTests: XCTestCase {
         let markdown = try Attachments.save(imageData: png, root: root)
         let link = Attachments.links(in: markdown)
 
-        let strip = AttachmentStrip(links: link, root: root, noteFolder: nil, onRemove: { _ in })
-        let host = NSHostingView(rootView: strip.frame(width: 600))
-        host.frame = NSRect(x: 0, y: 0, width: 600, height: 120)
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
-        host.layoutSubtreeIfNeeded()
-        XCTAssertGreaterThan(host.fittingSize.height, 0)
+        XCTAssertEqual(link.count, 1)
+        XCTAssertEqual(Note(title: "Rx", content: "Prescription\n" + markdown).previewExcerpt, "Prescription 🖼")
 
         let preview = NSHostingView(rootView: MarkdownRendererView(content: .constant("Prescription\n" + markdown), attachmentRoot: root).frame(width: 600, height: 400))
         preview.frame = NSRect(x: 0, y: 0, width: 600, height: 400)

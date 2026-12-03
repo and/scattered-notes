@@ -114,7 +114,7 @@ To build it from source instead, install the .NET 10 SDK (`curl -sSL https://dot
 
 - 🖼️ **Pictures and scans in notes**: keep a prescription, a receipt or a whiteboard photo with the note about it.
   - Mac: drag a picture or PDF onto the text, paste one with ⌘V, or choose **Add Picture…** from the note's **…** menu. iPhone: tap the picture button in a note and choose **Scan Document** (the camera finds, crops and straightens each page) or **Choose Photos**.
-  - The pictures show in a row under the note's text and in Preview. Click one to open it; right-click (or hold, on the iPhone) to take it out of the note.
+  - On the Mac each picture shows in the text, under its link (in small grey type); click it to open it, right-click it to show it in Finder or take it out of the note. On the iPhone the pictures show in a row under the text; tap to see one full screen, hold to take it out. The note list shows a 🖼 in place of a picture's link.
   - Each is a file in the `attachments` folder of the notes folder, linked from the note as `![](attachments/2026-12-03-101500-a1b2.jpg)`, so Obsidian and other Markdown apps show it too. Photos are made smaller (2400 pixels on the longest side) before they are saved, so a page takes a few hundred kilobytes of iCloud. Taking a picture out of a note leaves its file in place.
   - Android and Linux show the links as text for now.
 

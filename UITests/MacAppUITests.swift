@@ -171,50 +171,79 @@ final class MacAppUITests: XCTestCase {
         XCTAssertEqual(noteFiles().map(\.folder), ["Projects/Work"])
     }
 
-    /// ⌘V with a picture on the pasteboard saves it and puts its link where the cursor is
+    /// The colour drawn at `offset` points from the top left of `element`, from a screenshot of it
+    private func color(at offset: CGPoint, in element: XCUIElement) -> NSColor? {
+        let image = element.screenshot().image
+        guard let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let scale = CGFloat(cg.width) / image.size.width
+        let bitmap = NSBitmapImageRep(cgImage: cg)
+        return bitmap.colorAt(x: Int(offset.x * scale), y: Int(offset.y * scale))?.usingColorSpace(.sRGB)
+    }
+
+    /// Whether the colour at `offset` in `element` is roughly `expected`: the screenshot goes through the
+    /// display's colour profile, so only which channels are strong is compared
+    private func shows(_ expected: NSColor, at offset: CGPoint, in element: XCUIElement) -> Bool {
+        guard let found = color(at: offset, in: element), let want = expected.usingColorSpace(.sRGB) else { return false }
+        let pairs = [(found.redComponent, want.redComponent), (found.greenComponent, want.greenComponent),
+                     (found.blueComponent, want.blueComponent)]
+        return pairs.allSatisfy { abs($0.0 - $0.1) < 0.45 } && abs(found.redComponent - found.blueComponent) > 0.25
+    }
+
+    private func pngData(_ color: NSColor, width: Int = 64, height: Int = 48) -> Data {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        color.setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])!
+    }
+
+    /// Where a picture under a note's second line is drawn: under the link, left in the text
+    private let insidePicture = CGPoint(x: 80, y: 150)
+
+    /// ⌘V with a picture on the pasteboard saves it, puts its link where the cursor is and shows the picture
     func testPastingAPictureAddsItToTheNote() throws {
-        let file = try writeNote("Paste test\nfirst line")
+        let file = try writeNote("Paste test")
         launch()
         openNote(titled: "Paste test")
         let text = app.textViews["noteText"]
         text.click()
         text.typeKey(.downArrow, modifierFlags: .command)
 
-        let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in
-            NSColor.systemOrange.setFill(); rect.fill(); return true
-        }
-        let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setData(png, forType: .png)
+        NSPasteboard.general.setData(pngData(.systemOrange), forType: .png)
         text.typeKey("v", modifierFlags: .command)
 
         XCTAssertTrue(waitUntil { (try? String(contentsOf: file, encoding: .utf8))?.contains("![](attachments/") == true },
                       "the link is saved in the note")
-        XCTAssertTrue(app.scrollViews["attachmentStrip"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { self.shows(.systemOrange, at: self.insidePicture, in: text) }, "the picture shows in the text")
     }
 
-    /// A note with a picture shows it in a row under the text; taking it out of the note leaves the file
-    func testAPictureInANoteShowsUnderItsTextAndCanBeTakenOut() throws {
+    /// A note with a picture shows it in the text, under its link; taking it out of the note leaves the file
+    func testAPictureInANoteShowsInItsTextAndCanBeTakenOut() throws {
         let pictures = folder.appendingPathComponent("attachments")
         try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
-        let image = NSImage(size: NSSize(width: 64, height: 48), flipped: false) { rect in
-            NSColor.systemTeal.setFill(); rect.fill(); return true
-        }
-        let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
-        try png.write(to: pictures.appendingPathComponent("scan.png"))
+        try pngData(.systemTeal).write(to: pictures.appendingPathComponent("scan.png"))
         let file = try writeNote("Prescription\n![](attachments/scan.png)\ntake twice a day")
         launch()
         openNote(titled: "Prescription")
+        let text = app.textViews["noteText"]
+        XCTAssertTrue(waitUntil { self.shows(.systemTeal, at: self.insidePicture, in: text) }, "the picture in the text")
 
-        let strip = app.scrollViews["attachmentStrip"]
-        XCTAssertTrue(strip.waitForExistence(timeout: 5), "the row of pictures under the text")
-        strip.descendants(matching: .any)["attachment"].firstMatch.rightClick()
-        app.menuItems["Remove from Note"].click()
+        text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: insidePicture.x, dy: insidePicture.y)).rightClick()
+        // The picture's menu: Open, Show in Finder, Remove from Note. The test can not see it, so it is
+        // used with the keyboard
+        sleep(1)
+        for _ in 0..<3 { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitUntil {
-            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
-            return !text.contains("scan.png") && text.contains("take twice a day")
+            let saved = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            return !saved.contains("scan.png") && saved.contains("take twice a day")
         })
-        XCTAssertFalse(strip.exists)
+        XCTAssertTrue(waitUntil { !self.shows(.systemTeal, at: self.insidePicture, in: text) }, "the picture is gone from the text")
         XCTAssertTrue(FileManager.default.fileExists(atPath: pictures.appendingPathComponent("scan.png").path), "the file stays")
     }
 

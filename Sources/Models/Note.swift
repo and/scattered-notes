@@ -84,7 +84,13 @@ public struct Note: Identifiable, Hashable, Sendable {
         let lines = content.components(separatedBy: .newlines)
         var previewLines: [String] = []
         for line in lines {
-            let trimmed = AgendaExtractor.withoutMarkers(line).trimmingCharacters(in: .whitespaces)
+            var trimmed = AgendaExtractor.withoutMarkers(line).trimmingCharacters(in: .whitespaces)
+            // A picture shows as a picture sign rather than its link
+            if trimmed.contains("![") {
+                trimmed = Attachments.links(in: trimmed).reversed().reduce(trimmed) { text, link in
+                    (text as NSString).replacingCharacters(in: link.range, with: "🖼")
+                }
+            }
             // Skip heading if it matches the title
             if trimmed.hasPrefix("#") && trimmed.contains(displayTitle) {
                 continue
