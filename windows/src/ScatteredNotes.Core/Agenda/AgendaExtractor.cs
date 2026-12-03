@@ -54,7 +54,10 @@ public static class AgendaExtractor
             // only a checkbox puts a log line on the Dashboard
             if (isLog && checklist is null) continue;
             var marks = Markers(trimmed);
-            var date = marks.Due ?? ParseDate(WithoutMarkers(trimmed), reference, previous);
+            // A line that is only a picture is not something to do or a plan
+            var words = WithoutLinks(WithoutMarkers(trimmed));
+            if (string.IsNullOrWhiteSpace(words)) continue;
+            var date = marks.Due ?? ParseDate(words, reference, previous);
             if (date is not null) previous = date;
 
             var text = DisplayText(trimmed);
@@ -120,6 +123,14 @@ public static class AgendaExtractor
     }
 
     /// <summary>The line without its <c>📅</c> and <c>✅</c> markers.</summary>
+    private static readonly Regex PictureLink = new(@"!\[[^\]\n]*\]\([^)\n]*\)", RegexOptions.Compiled);
+    private static readonly Regex Link = new(@"\[([^\]\n]*)\]\([^)\n]*\)", RegexOptions.Compiled);
+
+    /// <summary>A line as read for dates: pictures taken out and links reduced to their words, so a date in a
+    /// file name (<c>![](attachments/2026-12-03-101500-a1b2.jpg)</c>) or a web address is never read as a plan.</summary>
+    public static string WithoutLinks(string line) =>
+        !line.Contains("](") ? line : Link.Replace(PictureLink.Replace(line, ""), "$1");
+
     public static string WithoutMarkers(string line) => DoneMarker.Replace(DueMarker.Replace(line, ""), "");
 
     private static string Marker(string symbol, DateOnly day) =>
@@ -165,7 +176,7 @@ public static class AgendaExtractor
             DateOnly? found = null;
             if (due is null)
             {
-                found = ParseDate(WithoutMarkers(line), old is null ? today : before, previousDate, out var isRelative);
+                found = ParseDate(WithoutLinks(WithoutMarkers(line)), old is null ? today : before, previousDate, out var isRelative);
                 if (found is not null && isRelative) due = found;
             }
             if ((due ?? found) is { } day) previousDate = day;

@@ -41,6 +41,28 @@ final class AgendaTests: XCTestCase {
         XCTAssertNil(parse("Feb 30 is not a day"))
     }
 
+    /// A picture's file name carries the day it was added; neither it nor a web address is a plan
+    func testPicturesAndLinkAddressesAreNotPlans() {
+        let content = """
+        Prescription
+        ![](attachments/2026-11-02-101500-a1b2.jpg)
+        ![scan](attachments/2026-11-03-090000-c3d4.pdf) ![](attachments/2026-11-04-090000-e5f6.png)
+        see [the report](https://example.com/2026-11-05/report)
+        - [ ] collect glasses ![](attachments/2026-11-06-120000-ab12.jpg)
+        refill on 2026-11-09 ![](attachments/2026-11-07-120000-cd34.jpg)
+        """
+        let note = Note(title: "Health", content: content, createdAt: monday, updatedAt: monday)
+        let items = AgendaExtractor.items(from: note, calendar: calendar)
+        XCTAssertEqual(items.map(\.lineIndex), [4, 5])
+        XCTAssertNil(items[0].date, "the picture's date is not the to-do's")
+        XCTAssertEqual(items[1].date, day(11, 9))
+
+        // Saving writes no day marker into a picture's line
+        let saved = AgendaExtractor.resolvingDates(in: content, previous: nil, previousUpdatedAt: nil, now: monday, calendar: calendar)
+        XCTAssertFalse(saved.components(separatedBy: "\n")[1].contains("📅"))
+        XCTAssertTrue(saved.contains("![](attachments/2026-11-02-101500-a1b2.jpg)\n"))
+    }
+
     func testExtractsTodosAndDatedLines() {
         let note = Note(
             title: "Week",

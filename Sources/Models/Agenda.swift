@@ -90,7 +90,10 @@ public enum AgendaExtractor {
                 continue
             }
 
-            let date = marks.due ?? parseDate(in: withoutMarkers(trimmed), reference: reference, previous: previousDate, calendar: calendar)
+            // A line that is only a picture is not something to do or a plan
+            let words = withoutLinks(withoutMarkers(trimmed))
+            if words.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            let date = marks.due ?? parseDate(in: words, reference: reference, previous: previousDate, calendar: calendar)
             if let date { previousDate = date }
 
             let text = displayText(for: trimmed)
@@ -154,6 +157,18 @@ public enum AgendaExtractor {
     }
 
     /// The line without its `📅` and `✅` markers.
+    private static let pictureLinkRegex = try! NSRegularExpression(pattern: "!\\[[^\\]\\n]*\\]\\([^)\\n]*\\)")
+    private static let linkRegex = try! NSRegularExpression(pattern: "\\[([^\\]\\n]*)\\]\\([^)\\n]*\\)")
+
+    /// A line as read for dates: pictures taken out and links reduced to their words, so a date in a file
+    /// name (`![](attachments/2026-12-03-101500-a1b2.jpg)`) or a web address is never read as a plan
+    static func withoutLinks(_ line: String) -> String {
+        guard line.contains("](") else { return line }
+        var text = pictureLinkRegex.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: "")
+        text = linkRegex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
+        return text
+    }
+
     static func withoutMarkers(_ line: String) -> String {
         guard hasMarker(line) else { return line }
         var text = LogLines.withoutStamp(line)
@@ -287,7 +302,7 @@ public enum AgendaExtractor {
 
             var due = marks.due ?? old?.due
             let found = due == nil
-                ? parseDay(in: withoutMarkers(line), reference: old == nil ? today : before, previous: previousDate, calendar: calendar)
+                ? parseDay(in: withoutLinks(withoutMarkers(line)), reference: old == nil ? today : before, previous: previousDate, calendar: calendar)
                 : nil
             if let found, found.isRelative { due = found.date }
             if let day = due ?? found?.date { previousDate = day }

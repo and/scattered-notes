@@ -38,6 +38,22 @@ public class AgendaTests
         Assert.Null(Parse("Build 0000-00-00 and 2026-13-45"));
     }
 
+    /// <summary>A picture's file name carries the day it was added; neither it nor a web address is a plan.</summary>
+    [Fact]
+    public void PicturesAndLinkAddressesAreNotPlans()
+    {
+        var content = string.Join("\n",
+            "Prescription",
+            "![](attachments/2026-11-02-101500-a1b2.jpg)",
+            "see [the report](https://example.com/2026-11-05/report)",
+            "- [ ] collect glasses ![](attachments/2026-11-06-120000-ab12.jpg)",
+            "refill on 2026-11-09 ![](attachments/2026-11-07-120000-cd34.jpg)");
+        var items = AgendaExtractor.Items(new Note { Title = "Health", Content = content, CreatedAt = Monday, UpdatedAt = Monday }, Zone);
+        Assert.Equal(new[] { 3, 4 }, items.Select(i => i.LineIndex));
+        Assert.Null(items[0].Date);
+        Assert.Equal(new DateOnly(2026, 11, 9), items[1].Date);
+    }
+
     [Fact]
     public void ExtractsTodosAndDatedLines()
     {

@@ -45,6 +45,22 @@ class AgendaTests {
         assertNull(parse("Build 0000-00-00 and 2026-13-45"))
     }
 
+    /** A picture's file name carries the day it was added; neither it nor a web address is a plan */
+    @Test
+    fun picturesAndLinkAddressesAreNotPlans() {
+        val content = listOf(
+            "Prescription",
+            "![](attachments/2026-11-02-101500-a1b2.jpg)",
+            "see [the report](https://example.com/2026-11-05/report)",
+            "- [ ] collect glasses ![](attachments/2026-11-06-120000-ab12.jpg)",
+            "refill on 2026-11-09 ![](attachments/2026-11-07-120000-cd34.jpg)",
+        ).joinToString("\n")
+        val items = AgendaExtractor.items(Note(title = "Health", content = content, createdAt = monday, updatedAt = monday), zone = zone)
+        assertEquals(listOf(3, 4), items.map { it.lineIndex })
+        assertEquals(null, items[0].date)
+        assertEquals(day(11, 9), items[1].date)
+    }
+
     @Test
     fun extractsTodosAndDatedLines() {
         val note = Note(

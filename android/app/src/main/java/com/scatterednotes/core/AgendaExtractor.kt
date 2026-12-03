@@ -46,7 +46,10 @@ object AgendaExtractor {
 
             val checklist = Checklist.state(trimmed)
             val marks = markers(trimmed)
-            val date = marks.first ?: parseDate(withoutMarkers(trimmed), reference, previous)
+            // A line that is only a picture is not something to do or a plan
+            val words = withoutLinks(withoutMarkers(trimmed))
+            if (words.isBlank()) return@forEachIndexed
+            val date = marks.first ?: parseDate(words, reference, previous)
             if (date != null) previous = date
 
             val text = displayText(trimmed)
@@ -76,6 +79,14 @@ object AgendaExtractor {
     fun markers(line: String): Pair<LocalDate?, LocalDate?> = markedDay(dueMarker, line) to markedDay(doneMarker, line)
 
     /** The line without its `📅` and `✅` markers. */
+    private val pictureLink = Regex("!\\[[^\\]\\n]*\\]\\([^)\\n]*\\)")
+    private val link = Regex("\\[([^\\]\\n]*)\\]\\([^)\\n]*\\)")
+
+    /** A line as read for dates: pictures taken out and links reduced to their words, so a date in a file
+     *  name (`![](attachments/2026-12-03-101500-a1b2.jpg)`) or a web address is never read as a plan */
+    fun withoutLinks(line: String): String =
+        if (!line.contains("](")) line else line.replace(pictureLink, "").replace(link, "$1")
+
     fun withoutMarkers(line: String): String = line.replace(dueMarker, "").replace(doneMarker, "")
 
     private fun marker(symbol: String, day: LocalDate): String = " $symbol $day"
@@ -113,7 +124,7 @@ object AgendaExtractor {
             var due = marks.first ?: old?.first
             var found: LocalDate? = null
             if (due == null) {
-                val parsed = parseDay(withoutMarkers(line), if (old == null) today else before, previousDate)
+                val parsed = parseDay(withoutLinks(withoutMarkers(line)), if (old == null) today else before, previousDate)
                 found = parsed?.first
                 if (parsed != null && parsed.second) due = parsed.first
             }
