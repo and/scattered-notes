@@ -18,6 +18,13 @@ public struct NoteDetailEditorView: View {
     /// nothing was typed since, so a newer version from another device can replace them
     @State private var syncedTitle: String
     @State private var syncedContent: String
+    /// The note's title and text as stored when the fields were last loaded or saved. A stored version
+    /// that differs from these came from outside: another device, or another app
+    @State private var storedTitle: String
+    @State private var storedContent: String
+    /// A newer version came from outside while there was typing here not yet saved. Nothing is saved
+    /// until the person picks one, so neither version is lost
+    @State private var newerVersionWaiting = false
     @State private var editorMode: EditorMode = .edit
     @State private var saveDebounceTimer: Timer?
     @State private var showingDeleteAlert = false
@@ -56,6 +63,8 @@ public struct NoteDetailEditorView: View {
         self._editableContent = State(initialValue: note.content)
         self._syncedTitle = State(initialValue: note.title)
         self._syncedContent = State(initialValue: note.content)
+        self._storedTitle = State(initialValue: note.title)
+        self._storedContent = State(initialValue: note.content)
     }
     
     private var currentDestinationIcon: String {
@@ -363,6 +372,9 @@ public struct NoteDetailEditorView: View {
                             Label(floatTick >= 0 && FloatingNotePanel.isFloating(note.id) ? "Show Floating Window" : "Float Note",
                                   systemImage: "pip.enter")
                         }
+                        Button(action: { storageManager.reloadFromDisk() }) {
+                            Label("Reload from Disk", systemImage: "arrow.clockwise")
+                        }
                         if let path = note.filePath {
                             Button(action: { NSWorkspace.shared.activateFileViewerSelecting([path]) }) {
                                 Label("Reveal in Finder", systemImage: "folder")
@@ -379,7 +391,7 @@ public struct NoteDetailEditorView: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("More: Float Note, Reveal in Finder, Delete Note")
+                    .help("More: Float Note, Reload from Disk, Reveal in Finder, Delete Note")
                     .accessibilityLabel("More actions")
                     .accessibilityIdentifier("noteMoreMenu")
                 }
@@ -389,6 +401,11 @@ public struct NoteDetailEditorView: View {
             .background(Color(NSColor.windowBackgroundColor).opacity(0.6))
             
             Divider()
+
+            if newerVersionWaiting {
+                newerVersionBar
+                Divider()
+            }
             
             // Content Area based on Editor Mode
             GeometryReader { _ in
@@ -468,6 +485,7 @@ public struct NoteDetailEditorView: View {
             syncFromNote()
             focusEditorIfRequested()
             showRememberedCursor()
+            storageManager.reloadIfChanged(noteID: note.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusNoteEditor)) { _ in
             focusEditorIfRequested()
@@ -482,8 +500,11 @@ public struct NoteDetailEditorView: View {
             flushPendingSave()
         }
         .onChange(of: note.id) { _, _ in
+            // Typing in the note left behind is kept as a note of its own (see flushPendingSave)
+            newerVersionWaiting = false
             syncFromNote()
             showRememberedCursor()
+            storageManager.reloadIfChanged(noteID: note.id)
         }
         .onChange(of: [note.title, note.content]) { _, _ in
             takeNewerVersion()
@@ -529,13 +550,49 @@ public struct NoteDetailEditorView: View {
         }
         syncedTitle = note.title
         syncedContent = note.content
+        storedTitle = note.title
+        storedContent = note.content
     }
 
-    /// Shows a version of the note saved elsewhere, e.g. on the iPhone, unless something was typed
-    /// here since the last save; then the typing wins when it is saved.
+    /// Shows a version of the note saved elsewhere, e.g. on the iPhone. When something was typed here and
+    /// not yet saved, asks which to keep instead (`newerVersionBar`), so neither is overwritten unseen.
     private func takeNewerVersion() {
-        guard saveDebounceTimer == nil, editableTitle == syncedTitle, editableContent == syncedContent else { return }
-        syncFromNote()
+        // The app's own save coming back
+        guard note.title != storedTitle || note.content != storedContent else { return }
+        if saveDebounceTimer == nil, editableTitle == syncedTitle, editableContent == syncedContent {
+            syncFromNote()
+        } else {
+            saveDebounceTimer?.invalidate()
+            saveDebounceTimer = nil
+            newerVersionWaiting = true
+        }
+    }
+
+    private var newerVersionBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundColor(.wcagOrange)
+            Text("This note changed on another device or in another app while you were typing.")
+                .font(.callout)
+            Spacer(minLength: 8)
+            Button("Reload") {
+                newerVersionWaiting = false
+                syncFromNote()
+            }
+            .help("Show the newer version; what you typed here is dropped")
+            Button("Keep Mine") {
+                newerVersionWaiting = false
+                // Take the newer version as the base, so the save below replaces it with the typing here
+                storedTitle = note.title
+                storedContent = note.content
+                saveNow()
+            }
+            .help("Save what you typed here over the newer version")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.wcagOrange.opacity(0.12))
+        .accessibilityIdentifier("newerVersionBar")
     }
     
     /// Puts the cursor in the text when Enter was pressed on this note or it was opened from a search
@@ -562,13 +619,30 @@ public struct NoteDetailEditorView: View {
     }
     
     private func flushPendingSave() {
+        if newerVersionWaiting {
+            keepTypingAsCopy()
+            return
+        }
         guard saveDebounceTimer != nil else { return }
         saveDebounceTimer?.invalidate()
         saveDebounceTimer = nil
         saveNow()
     }
+
+    /// Leaving a note whose newer version is still waiting: the newer version stays in the note, and
+    /// what was typed here is saved beside it as a copy in the same place, so nothing is lost
+    private func keepTypingAsCopy() {
+        newerVersionWaiting = false
+        guard editableContent != note.content || editableTitle != note.title else { return }
+        let base = editableTitle.isEmpty ? firstLineTitle(of: editableContent) : editableTitle
+        storageManager.createNote(
+            title: base + " (conflicting copy)", content: editableContent,
+            category: note.categoryType, targetName: note.targetName)
+    }
     
     private func scheduleSave() {
+        // Nothing is saved until the person picks a version
+        guard !newerVersionWaiting else { return }
         saveDebounceTimer?.invalidate()
         saveDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in
             saveDebounceTimer = nil
@@ -591,6 +665,15 @@ public struct NoteDetailEditorView: View {
     }
 
     private func saveNow() {
+        guard !newerVersionWaiting else { return }
+        // Read a version saved elsewhere that no folder event has brought in yet, so it is not saved over
+        storageManager.reloadIfChanged(noteID: note.id)
+        // A newer version from outside that came in since the last load waits for the person's choice
+        // instead of being overwritten by this save
+        if note.title != storedTitle || note.content != storedContent {
+            newerVersionWaiting = true
+            return
+        }
         followFirstLine()
         syncedTitle = editableTitle
         syncedContent = editableContent
@@ -602,6 +685,8 @@ public struct NoteDetailEditorView: View {
         updated.tags = Note.tags(in: editableContent)
         
         storageManager.save(note: updated)
+        storedTitle = note.title
+        storedContent = note.content
     }
     
     private func moveTo(category: CategoryType, target: String?) {

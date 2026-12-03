@@ -55,6 +55,47 @@ final class WatcherAndCacheTests: XCTestCase {
         XCTAssertTrue(waitUntil { manager.notes.first { $0.id == note.id }?.content == "v2 edited elsewhere" }, "edit in Projects/Alpha not picked up")
     }
 
+    /// A note synced from another device just as the app saves a note of its own: the folder event comes
+    /// in while the app's own write settles, and must still be read once it has
+    @MainActor
+    func testEditFromElsewhereDuringOwnSaveIsNotLost() throws {
+        let root = makeRoot()
+        let manager = makeManager(root: root, watch: true)
+        let other = manager.createNote(title: "Synced", content: "v1")
+        let file = try XCTUnwrap(other.filePath)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+
+        _ = manager.createNote(title: "Typed here", content: "x")
+        var edited = other
+        edited.content = "v2 from the iPhone"
+        try edited.serializeToMarkdown().write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertTrue(waitUntil { manager.notes.first { $0.id == other.id }?.content == "v2 from the iPhone" },
+                      "edit that arrived during the app's own save was dropped")
+    }
+
+    /// Opening a note checks its file, so an edit no folder event reported is still shown
+    @MainActor
+    func testReloadIfChangedReadsAnEditTheWatcherMissed() throws {
+        let root = makeRoot()
+        let manager = makeManager(root: root)
+        let note = manager.createNote(title: "Pen", content: "old")
+        let file = try XCTUnwrap(note.filePath)
+        manager.loadAll()
+
+        let loads = manager.loadStats.loadCount
+        manager.reloadIfChanged(noteID: note.id)
+        XCTAssertEqual(manager.loadStats.loadCount, loads, "an unchanged file must not reload the folder")
+
+        var edited = note
+        edited.content = "new from the iPhone"
+        try edited.serializeToMarkdown().write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+        // Past the quiet period of the app's own create above
+        RunLoop.main.run(until: Date().addingTimeInterval(0.7))
+        manager.reloadIfChanged(noteID: note.id)
+        XCTAssertEqual(manager.notes.first { $0.id == note.id }?.content, "new from the iPhone")
+    }
+
     @MainActor
     func testReloadReadsChangedFilesEvenWithSameSize() throws {
         let root = makeRoot()

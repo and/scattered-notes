@@ -20,7 +20,12 @@ public final class NoteStorageManager: ObservableObject {
     private var folderWatcher: FolderWatcher?
     #endif
     private var iCloudWatcher: ICloudWatcher?
-    private var isPerformingInternalFileOperation: Bool = false
+    /// How many of the app's own writes are still settling. Folder events that come in meanwhile are
+    /// mostly the app's own, so the reload waits until the last one settles instead of running now
+    private var internalOperations = 0
+    /// A folder event came in during the app's own write; reload once it settles, so a note changed by
+    /// another device at that moment is never missed
+    private var reloadPending = false
     private var cancellables = Set<AnyCancellable>()
     private let enableFileWatcher: Bool
 
@@ -79,6 +84,9 @@ public final class NoteStorageManager: ObservableObject {
         loadAll()
         if enableFileWatcher {
             startWatching()
+            #if os(macOS)
+            reloadOnActivationAndWake()
+            #endif
         }
         
         // Listen for directory changes in settings
@@ -378,12 +386,8 @@ public final class NoteStorageManager: ObservableObject {
             try? fileManager.createDirectory(at: fileFolder, withIntermediateDirectories: true)
         }
         
-        isPerformingInternalFileOperation = true
-        defer {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.isPerformingInternalFileOperation = false
-            }
-        }
+        beginInternalOperation()
+        defer { endInternalOperation() }
         
         let previous = notes.first { $0.id == updatedNote.id }
         updatedNote.content = AgendaExtractor.resolvingDates(
@@ -391,6 +395,8 @@ public final class NoteStorageManager: ObservableObject {
         let markdown = updatedNote.serializeToMarkdown()
         do {
             try coordinate(writingTo: fileURL) { try markdown.write(to: $0, atomically: true, encoding: .utf8) }
+            // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
+            remember(fileAt: fileURL, holding: markdown)
             if let staleURL, staleURL.path != fileURL.path {
                 try? coordinate(writingTo: staleURL, options: .forDeleting) { try fileManager.removeItem(at: $0) }
             }
@@ -408,12 +414,8 @@ public final class NoteStorageManager: ObservableObject {
     }
     
     public func delete(note: Note) {
-        isPerformingInternalFileOperation = true
-        defer {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.isPerformingInternalFileOperation = false
-            }
-        }
+        beginInternalOperation()
+        defer { endInternalOperation() }
         
         if let fileURL = note.filePath {
             try? coordinate(writingTo: fileURL, options: .forDeleting) { try FileManager.default.removeItem(at: $0) }
@@ -641,12 +643,8 @@ public final class NoteStorageManager: ObservableObject {
         }
 
         stopWatching()
-        isPerformingInternalFileOperation = true
-        defer {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.isPerformingInternalFileOperation = false
-            }
-        }
+        beginInternalOperation()
+        defer { endInternalOperation() }
 
         var movedCount = 0
         for source in sources {
@@ -810,16 +808,74 @@ public final class NoteStorageManager: ObservableObject {
     private func startWatching() {
         stopWatching()
         #if os(macOS)
-        folderWatcher = FolderWatcher(url: rootURL) { [weak self] in
-            guard let self, !self.isPerformingInternalFileOperation else { return }
-            self.loadAll()
-        }
+        folderWatcher = FolderWatcher(url: rootURL) { [weak self] in self?.reloadFromDisk() }
         #endif
         if ICloudFolder.contains(rootURL) {
-            iCloudWatcher = ICloudWatcher { [weak self] in
-                guard let self, !self.isPerformingInternalFileOperation else { return }
+            iCloudWatcher = ICloudWatcher { [weak self] in self?.reloadFromDisk() }
+        }
+    }
+
+    private func beginInternalOperation() {
+        internalOperations += 1
+    }
+
+    /// The folder events of a write arrive up to about half a second later, so the write counts as
+    /// settled only then
+    private func endInternalOperation() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            self.internalOperations = max(0, self.internalOperations - 1)
+            if self.internalOperations == 0, self.reloadPending {
+                self.reloadPending = false
                 self.loadAll()
             }
         }
     }
+
+    /// Re-reads the notes folder: only files whose modification date or size changed are read again,
+    /// so this is cheap. While the app's own write settles, the reload waits for it instead of being dropped.
+    public func reloadFromDisk() {
+        if internalOperations > 0 {
+            reloadPending = true
+        } else {
+            loadAll()
+        }
+    }
+
+    /// Re-reads the folder when the file of note `id` changed on disk since it was last read, e.g. when
+    /// another device saved it and the change was not reported. Costs one file lookup when nothing changed.
+    public func reloadIfChanged(noteID id: UUID) {
+        guard let path = notes.first(where: { $0.id == id })?.filePath else { return }
+        let values = try? path.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        guard let cached = fileCache[path.path], let values,
+              cached.modified == values.contentModificationDate, cached.size == values.fileSize else {
+            // A known change, so read it now, even while the app's own write settles: the editor checks
+            // this just before saving, and must not save over a version it has not seen
+            loadAll()
+            return
+        }
+    }
+
+    private func remember(fileAt url: URL, holding markdown: String) {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        guard let modified = values?.contentModificationDate, let size = values?.fileSize else { return }
+        fileCache[url.path] = CachedFile(modified: modified, size: size, note: Note.parse(from: markdown, fileURL: url))
+    }
+
+    #if os(macOS)
+    /// Folder events can be missed, e.g. across sleep, so the folder is also checked each time the app
+    /// comes to the front, and the watchers are started afresh after the Mac wakes
+    private func reloadOnActivationAndWake() {
+        NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.reloadFromDisk() }
+            .store(in: &cancellables)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.startWatching()
+                self.reloadFromDisk()
+            }
+            .store(in: &cancellables)
+    }
+    #endif
 }

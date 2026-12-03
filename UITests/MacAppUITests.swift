@@ -194,6 +194,54 @@ final class MacAppUITests: XCTestCase {
         })
     }
 
+    /// Typing here while another device saves the same note: neither version is saved over unseen. The bar
+    /// asks which to keep, and Keep Mine saves the typing.
+    func testTypingDuringAChangeFromElsewhereAsksWhichToKeep() throws {
+        let id = UUID()
+        let file = try writeNote("Packing list", id: id)
+        launch()
+        openNote(titled: "Packing list")
+        let text = app.textViews["noteText"]
+        sleep(1)
+
+        text.click()
+        text.typeKey(.downArrow, modifierFlags: .command)
+        text.typeText("\ntyped on the Mac")
+        // Saved elsewhere before the typing here is saved
+        let newer = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "Packing list", with: "Packing list\nadded on the iPhone")
+        try newer.write(to: file, atomically: true, encoding: .utf8)
+
+        let bar = app.otherElements["newerVersionBar"].exists ? app.otherElements["newerVersionBar"] : app.buttons["Keep Mine"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the bar asking which version to keep")
+        sleep(1)
+        XCTAssertTrue((try String(contentsOf: file, encoding: .utf8)).contains("added on the iPhone"), "nothing saved over the newer version while the bar shows")
+
+        app.buttons["Keep Mine"].click()
+        XCTAssertTrue(waitUntil { (try? String(contentsOf: file, encoding: .utf8))?.contains("typed on the Mac") == true })
+        XCTAssertFalse(app.buttons["Keep Mine"].exists)
+    }
+
+    func testReloadInTheBarShowsTheNewerVersion() throws {
+        let id = UUID()
+        let file = try writeNote("Reading list", id: id)
+        launch()
+        openNote(titled: "Reading list")
+        let text = app.textViews["noteText"]
+        sleep(1)
+
+        text.click()
+        text.typeKey(.downArrow, modifierFlags: .command)
+        text.typeText("\ntyped on the Mac")
+        let newer = try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "Reading list", with: "Reading list\nadded on the iPhone")
+        try newer.write(to: file, atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(app.buttons["Reload"].waitForExistence(timeout: 5))
+        app.buttons["Reload"].click()
+        XCTAssertTrue(waitUntil { (text.value as? String)?.contains("added on the iPhone") == true })
+        XCTAssertFalse((text.value as? String ?? "").contains("typed on the Mac"))
+        XCTAssertTrue((try String(contentsOf: file, encoding: .utf8)).contains("added on the iPhone"))
+    }
+
     // MARK: - Links
 
     func testTheLinksColumnShowsWhatANoteMentionsAndWhatMentionsIt() throws {

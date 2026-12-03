@@ -45,6 +45,10 @@ struct ScatteredNotesApp: App {
                 }
                 Button("Go to Project, Person or Tag…") { AppRouter.showGoTo() }
                     .keyboardShortcut("o", modifiers: [.command])
+                Divider()
+                // Notes change on disk without the app, e.g. from the iPhone; this reads them again now
+                Button("Reload from Disk") { storageManager.reloadFromDisk() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
         
