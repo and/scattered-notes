@@ -227,7 +227,18 @@ public struct NoteDetailEditorView: View {
             addDropped(providers)
             return true
         }
-        .onChange(of: editableContent) { _, newContent in
+        .onChange(of: editableContent) { oldContent, newContent in
+            // A picture file dropped on the text can arrive as its path: turn it into the picture
+            if let dropped = NoteAttachments.droppedPicturePaths(from: oldContent, to: newContent) {
+                let saved = NoteAttachments.save(files: dropped.files, root: storageManager.rootURL)
+                if saved.count == dropped.files.count {
+                    let result = NoteAttachments.inserting(saved, into: dropped.without, at: NSRange(location: dropped.at, length: 0))
+                    editableContent = result.text
+                    let text = result.text
+                    DispatchQueue.main.async { EditorFocus.focusTextView(showing: text, atOffset: result.cursor) }
+                    return
+                }
+            }
             if newContent != note.content {
                 scheduleSave()
             }

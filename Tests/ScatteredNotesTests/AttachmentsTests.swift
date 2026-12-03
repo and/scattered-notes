@@ -132,3 +132,32 @@ final class PictureLinkInsertTests: XCTestCase {
         XCTAssertEqual(end.cursor, (end.text as NSString).length)
     }
 }
+
+final class DroppedPathTests: XCTestCase {
+    @MainActor
+    func testADroppedPicturePathIsFoundButTypingIsNot() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Screenshots \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let picture = folder.appendingPathComponent("Screenshot 2026-12-02 at 6.42.58 PM.png")
+        try Data([0x89]).write(to: picture)
+        let other = folder.appendingPathComponent("notes.txt")
+        try Data("x".utf8).write(to: other)
+
+        // Dropped: the whole path arrives at once
+        let dropped = try XCTUnwrap(NoteAttachments.droppedPicturePaths(from: "image test\n", to: "image test\n" + picture.path))
+        XCTAssertEqual(dropped.files, [picture])
+        XCTAssertEqual(dropped.without, "image test\n")
+        XCTAssertEqual(dropped.at, 11)
+        // As a file:// address too
+        XCTAssertEqual(NoteAttachments.droppedPicturePaths(from: "a", to: "a" + picture.absoluteString)?.files, [picture])
+        // Typed: one character at a time
+        let path = picture.path
+        XCTAssertNil(NoteAttachments.droppedPicturePaths(from: "a " + path.dropLast(), to: "a " + path))
+        // Not a picture, or not there
+        XCTAssertNil(NoteAttachments.droppedPicturePaths(from: "a", to: "a" + other.path))
+        XCTAssertNil(NoteAttachments.droppedPicturePaths(from: "a", to: "a/Users/nobody/missing.png"))
+        // Ordinary text
+        XCTAssertNil(NoteAttachments.droppedPicturePaths(from: "a", to: "a pasted sentence about a photo.png"))
+    }
+}

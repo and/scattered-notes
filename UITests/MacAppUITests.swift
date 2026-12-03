@@ -222,6 +222,30 @@ final class MacAppUITests: XCTestCase {
         XCTAssertTrue(waitUntil { self.shows(.systemOrange, at: self.insidePicture, in: text) }, "the picture shows in the text")
     }
 
+    /// A picture file dropped on the text arrives as its path, as a pasted path does: it becomes the picture
+    func testAPicturePathPutInTheTextBecomesThePicture() throws {
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent("Screenshot \(UUID().uuidString.prefix(6)) at 6.42.58 PM.png")
+        try pngData(.systemOrange).write(to: outside)
+        addTeardownBlock { try? FileManager.default.removeItem(at: outside) }
+        let file = try writeNote("Drop test")
+        launch()
+        openNote(titled: "Drop test")
+        let text = app.textViews["noteText"]
+        text.click()
+        text.typeKey(.downArrow, modifierFlags: .command)
+        text.typeText("\n")
+
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(outside.path, forType: .string)
+        text.typeKey("v", modifierFlags: .command)
+
+        XCTAssertTrue(waitUntil {
+            let saved = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            return saved.contains("![](attachments/") && !saved.contains(outside.lastPathComponent)
+        }, "the path became a picture link")
+        XCTAssertTrue(waitUntil { self.shows(.systemOrange, at: self.insidePicture, in: text) }, "the picture shows in the text")
+    }
+
     /// A note with a picture shows it in the text, under its link; taking it out of the note leaves the file
     func testAPictureInANoteShowsInItsTextAndCanBeTakenOut() throws {
         let pictures = folder.appendingPathComponent("attachments")

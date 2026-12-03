@@ -47,6 +47,31 @@ enum NoteAttachments {
         return textView.selectedRange()
     }
 
+    /// When `new` is `old` with only paths (or file:// addresses) of picture files put in at one place, as the
+    /// text view does with files dropped on it: those files, the text without them, and where they were.
+    /// Typing one character at a time never matches, since a path is only complete on its last character.
+    static func droppedPicturePaths(from old: String, to new: String) -> (files: [URL], without: String, at: Int)? {
+        let o = old as NSString, n = new as NSString
+        guard n.length > o.length + 4 else { return nil }
+        var prefix = 0
+        while prefix < o.length, o.character(at: prefix) == n.character(at: prefix) { prefix += 1 }
+        var suffix = 0
+        while suffix < o.length - prefix, o.character(at: o.length - 1 - suffix) == n.character(at: n.length - 1 - suffix) { suffix += 1 }
+        let inserted = NSRange(location: prefix, length: n.length - prefix - suffix)
+        guard inserted.length > 4 else { return nil }
+        let parts = n.substring(with: inserted).components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return nil }
+        var files: [URL] = []
+        for part in parts {
+            let url = part.hasPrefix("file://") ? URL(string: part) : (part.hasPrefix("/") ? URL(fileURLWithPath: part) : nil)
+            guard let url, url.isFileURL, Attachments.isImagePath(url.path),
+                  FileManager.default.fileExists(atPath: url.path) else { return nil }
+            files.append(url)
+        }
+        return (files, n.replacingCharacters(in: inserted, with: ""), prefix)
+    }
+
     /// Asks for pictures to add, as Add Picture… in the note's menu does
     static func pick() -> [URL] {
         let panel = NSOpenPanel()

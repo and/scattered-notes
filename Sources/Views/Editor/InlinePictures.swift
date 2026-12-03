@@ -66,6 +66,7 @@ final class InlinePictures {
             views = [:]
             self.textView = textView
             if let textView {
+                Self.leaveFileDropsToTheNote(textView)
                 textView.postsFrameChangedNotifications = true
                 let center = NotificationCenter.default
                 for name in [NSText.didChangeNotification, NSView.frameDidChangeNotification] {
@@ -76,6 +77,27 @@ final class InlinePictures {
             }
         }
         queueRefresh()
+    }
+
+    /// Kinds of drag the text view would take as text, inserting a file's path: files, pictures and file
+    /// promises (from Photos). Without them the drop reaches the note's own handler, which saves the picture.
+    private static let fileDragTypes: Set<NSPasteboard.PasteboardType> = [
+        .fileURL, .URL, .png, .tiff, .pdf, .fileContents,
+        NSPasteboard.PasteboardType("NSFilenamesPboardType"),
+        NSPasteboard.PasteboardType("NSFilesPromisePboardType"),
+        NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url"),
+        NSPasteboard.PasteboardType("com.apple.NSFilePromiseItemMetaData"),
+        NSPasteboard.PasteboardType("public.jpeg"),
+        NSPasteboard.PasteboardType("public.heic"),
+    ]
+
+    /// The text view keeps taking dragged text; dragged files and pictures go to the note (see `fileDragTypes`)
+    static func leaveFileDropsToTheNote(_ textView: NSTextView) {
+        let registered = textView.registeredDraggedTypes
+        guard registered.contains(where: fileDragTypes.contains) else { return }
+        let kept = registered.filter { !fileDragTypes.contains($0) }
+        textView.unregisterDraggedTypes()
+        textView.registerForDraggedTypes(kept)
     }
 
     private func queueRefresh() {
@@ -132,6 +154,7 @@ final class InlinePictures {
 
     private func refresh() {
         guard let textView, let storage = textView.textStorage else { return }
+        Self.leaveFileDropsToTheNote(textView)
         let text = textView.string
         let lines = pictureLines(in: text)
         let base = (textView.typingAttributes[.paragraphStyle] as? NSParagraphStyle) ?? .default
