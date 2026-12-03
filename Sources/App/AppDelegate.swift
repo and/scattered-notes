@@ -13,6 +13,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                                                name: NSWindow.didBecomeKeyNotification, object: nil)
         EditorFocus.installPlaceTracking()
         EditorFocus.installLeftArrowExit()
+        NoteAttachments.installPaste { NoteStorageManager.shared.rootURL }
         if !UITesting.isActive {
             UpdateChecker.shared.start()
             Task { await StorageFolderPicker.offerICloudIfNeeded() }

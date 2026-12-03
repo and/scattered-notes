@@ -171,6 +171,31 @@ final class MacAppUITests: XCTestCase {
         XCTAssertEqual(noteFiles().map(\.folder), ["Projects/Work"])
     }
 
+    /// A note with a picture shows it in a row under the text; taking it out of the note leaves the file
+    func testAPictureInANoteShowsUnderItsTextAndCanBeTakenOut() throws {
+        let pictures = folder.appendingPathComponent("attachments")
+        try FileManager.default.createDirectory(at: pictures, withIntermediateDirectories: true)
+        let image = NSImage(size: NSSize(width: 64, height: 48), flipped: false) { rect in
+            NSColor.systemTeal.setFill(); rect.fill(); return true
+        }
+        let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        try png.write(to: pictures.appendingPathComponent("scan.png"))
+        let file = try writeNote("Prescription\n![](attachments/scan.png)\ntake twice a day")
+        launch()
+        openNote(titled: "Prescription")
+
+        let strip = app.scrollViews["attachmentStrip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 5), "the row of pictures under the text")
+        strip.descendants(matching: .any)["attachment"].firstMatch.rightClick()
+        app.menuItems["Remove from Note"].click()
+        XCTAssertTrue(waitUntil {
+            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            return !text.contains("scan.png") && text.contains("take twice a day")
+        })
+        XCTAssertFalse(strip.exists)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pictures.appendingPathComponent("scan.png").path), "the file stays")
+    }
+
     func testAnOpenNoteShowsAVersionSavedElsewhere() throws {
         let id = UUID()
         let file = try writeNote("Shopping list", id: id)

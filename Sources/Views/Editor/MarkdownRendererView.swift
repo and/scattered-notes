@@ -3,9 +3,16 @@ import SwiftUI
 public struct MarkdownRendererView: View {
     @Binding var content: String
     var onToggleChecklist: ((Int) -> Void)?
+    /// The notes folder, which picture links are read from (see `Attachments`)
+    var attachmentRoot: URL?
+    /// The note's own folder, where a link is also looked for
+    var noteFolder: URL?
     
-    public init(content: Binding<String>, onToggleChecklist: ((Int) -> Void)? = nil) {
+    public init(content: Binding<String>, attachmentRoot: URL? = nil, noteFolder: URL? = nil,
+                onToggleChecklist: ((Int) -> Void)? = nil) {
         self._content = content
+        self.attachmentRoot = attachmentRoot
+        self.noteFolder = noteFolder
         self.onToggleChecklist = onToggleChecklist
     }
     
@@ -26,7 +33,15 @@ public struct MarkdownRendererView: View {
     private func renderLine(_ line: String, lineIndex: Int) -> some View {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         
-        if trimmed.hasPrefix("# ") {
+        if let root = attachmentRoot, let link = Attachments.link(onlyIn: trimmed),
+           let url = Attachments.fileURL(for: link.path, root: root, noteFolder: noteFolder) {
+            AttachmentImageView(url: url)
+                .frame(maxWidth: 560, alignment: .leading)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .onTapGesture { NSWorkspace.shared.open(url) }
+                .help("Click to open \(url.lastPathComponent)")
+        } else if trimmed.hasPrefix("# ") {
             Text(trimmed.dropFirst(2))
                 .font(.system(size: 24, weight: .bold))
                 .padding(.top, 8)

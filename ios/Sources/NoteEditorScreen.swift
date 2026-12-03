@@ -33,20 +33,25 @@ struct NoteEditorScreen: View {
                 .navigationTitle(note.map { $0.targetName ?? $0.categoryType.displayName } ?? "New Note")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if let note {
-                        Menu {
-                            Button {
-                                var pinned = note
-                                pinned.isPinned.toggle()
-                                storage.save(note: pinned)
+                    ToolbarItem(placement: .primaryAction) {
+                        AddPictureMenu { links in content = Attachments.appending(links, to: content) }
+                    }
+                    ToolbarItem(placement: .primaryAction) {
+                        if let note {
+                            Menu {
+                                Button {
+                                    var pinned = note
+                                    pinned.isPinned.toggle()
+                                    storage.save(note: pinned)
+                                } label: {
+                                    Label(note.isPinned ? "Unpin" : "Pin", systemImage: note.isPinned ? "pin.slash" : "pin")
+                                }
+                                Button(role: .destructive) { confirmingDelete = true } label: {
+                                    Label("Delete Note", systemImage: "trash")
+                                }
                             } label: {
-                                Label(note.isPinned ? "Unpin" : "Pin", systemImage: note.isPinned ? "pin.slash" : "pin")
+                                Label("More", systemImage: "ellipsis.circle")
                             }
-                            Button(role: .destructive) { confirmingDelete = true } label: {
-                                Label("Delete Note", systemImage: "trash")
-                            }
-                        } label: {
-                            Label("More", systemImage: "ellipsis.circle")
                         }
                     }
                 }
@@ -96,6 +101,13 @@ struct NoteEditorScreen: View {
                     .font(.body)
                     .padding(.horizontal, 12)
                     .focused($editorFocused)
+            }
+            let links = Attachments.links(in: content)
+            if !links.isEmpty {
+                Divider()
+                AttachmentRow(links: links, noteFolder: note?.filePath?.deletingLastPathComponent()) { link in
+                    content = Attachments.removing(link, from: content)
+                }
             }
         }
     }

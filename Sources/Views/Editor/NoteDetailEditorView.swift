@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 
 public struct NoteDetailEditorView: View {
     @ObservedObject var storageManager = NoteStorageManager.shared
@@ -219,6 +220,10 @@ public struct NoteDetailEditorView: View {
                     .scrollContentBackground(.hidden)
             }
         }
+        .onDrop(of: [.fileURL, .image], isTargeted: nil) { providers in
+            addDropped(providers)
+            return true
+        }
         .onChange(of: editableContent) { _, newContent in
             if newContent != note.content {
                 scheduleSave()
@@ -372,6 +377,9 @@ public struct NoteDetailEditorView: View {
                             Label(floatTick >= 0 && FloatingNotePanel.isFloating(note.id) ? "Show Floating Window" : "Float Note",
                                   systemImage: "pip.enter")
                         }
+                        Button(action: addPicked) {
+                            Label("Add Picture…", systemImage: "photo.badge.plus")
+                        }
                         Button(action: { storageManager.reloadFromDisk() }) {
                             Label("Reload from Disk", systemImage: "arrow.clockwise")
                         }
@@ -391,7 +399,7 @@ public struct NoteDetailEditorView: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
-                    .help("More: Float Note, Reload from Disk, Reveal in Finder, Delete Note")
+                    .help("More: Float Note, Add Picture, Reload from Disk, Reveal in Finder, Delete Note")
                     .accessibilityLabel("More actions")
                     .accessibilityIdentifier("noteMoreMenu")
                 }
@@ -419,16 +427,25 @@ public struct NoteDetailEditorView: View {
                         
                         Divider()
                         
-                        MarkdownRendererView(content: $editableContent) { _ in
+                        MarkdownRendererView(content: $editableContent, attachmentRoot: storageManager.rootURL,
+                                             noteFolder: note.filePath?.deletingLastPathComponent()) { _ in
                             scheduleSave()
                         }
                     }
                     
                 case .preview:
-                    MarkdownRendererView(content: $editableContent) { _ in
+                    MarkdownRendererView(content: $editableContent, attachmentRoot: storageManager.rootURL,
+                                         noteFolder: note.filePath?.deletingLastPathComponent()) { _ in
                         scheduleSave()
                     }
                 }
+            }
+
+            // Preview shows the pictures in the text already
+            if editorMode != .preview, !attachmentLinks.isEmpty {
+                Divider()
+                AttachmentStrip(links: attachmentLinks, root: storageManager.rootURL,
+                                noteFolder: note.filePath?.deletingLastPathComponent(), onRemove: removeAttachment)
             }
             
             if !isFloating {
@@ -689,6 +706,40 @@ public struct NoteDetailEditorView: View {
         storedContent = note.content
     }
     
+    private var attachmentLinks: [Attachments.Link] { Attachments.links(in: editableContent) }
+
+    private func addPicked() {
+        let files = NoteAttachments.pick()
+        NoteAttachments.insert(NoteAttachments.save(files: files, root: storageManager.rootURL), into: &editableContent)
+    }
+
+    /// Pictures dragged in from Finder, Photos or a browser
+    private func addDropped(_ providers: [NSItemProvider]) {
+        let root = storageManager.rootURL
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    DispatchQueue.main.async {
+                        NoteAttachments.insert(NoteAttachments.save(files: [url], root: root), into: &editableContent)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    DispatchQueue.main.async {
+                        guard let markdown = try? Attachments.save(imageData: data, root: root) else { return }
+                        NoteAttachments.insert([markdown], into: &editableContent)
+                    }
+                }
+            }
+        }
+    }
+
+    private func removeAttachment(_ link: Attachments.Link) {
+        editableContent = Attachments.removing(link, from: editableContent)
+    }
+
     private func moveTo(category: CategoryType, target: String?) {
         // Typing not yet saved goes with the note
         flushPendingSave()

@@ -42,6 +42,8 @@ targets:
         # Uses only the encryption built into iOS, so TestFlight and the App Store need no export paperwork
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
+        # Scan Document in a note uses the camera (see AddPictureMenu)
+        NSCameraUsageDescription: "Scattered Notes uses the camera to scan documents and receipts into your notes."
         # The morning summary is prepared again in the background before it is shown (see MorningReminder)
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.scatterednotes.ios.morningSummary]

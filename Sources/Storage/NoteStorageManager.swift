@@ -143,7 +143,7 @@ public final class NoteStorageManager: ObservableObject {
     }
 
     /// The app's own folders, never read as loose project folders
-    private static let appFolders: Set<String> = ["inbox", "projects", "areas"]
+    private static let appFolders: Set<String> = ["inbox", "projects", "areas", Attachments.folderName]
 
     /// Top-level folders of the notes folder that hold notes but aren't the app's own, as an Obsidian
     /// vault has. Each shows as a project of the same name and its notes stay where they are.
