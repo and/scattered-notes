@@ -493,6 +493,11 @@ public struct NoteDetailEditorView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .floatingNotesChanged)) { _ in floatTick += 1 }
+        .onReceive(NotificationCenter.default.publisher(for: .addPictureLinks)) { notification in
+            guard !isFloating, notification.userInfo?["noteID"] as? UUID == note.id,
+                  let markdown = notification.userInfo?["markdown"] as? [String] else { return }
+            insertPictureLinks(markdown)
+        }
         .onReceive(storageManager.$notes) { _ in updateSuggestions() }
         .onChange(of: showLinksPanel) { _, _ in updateSuggestions() }
         .onChange(of: settings.suggestNotes) { _, _ in updateSuggestions() }
@@ -710,7 +715,7 @@ public struct NoteDetailEditorView: View {
 
     private func addPicked() {
         let files = NoteAttachments.pick()
-        NoteAttachments.insert(NoteAttachments.save(files: files, root: storageManager.rootURL), into: &editableContent)
+        insertPictureLinks(NoteAttachments.save(files: files, root: storageManager.rootURL))
     }
 
     /// Pictures dragged in from Finder, Photos or a browser
@@ -721,7 +726,7 @@ public struct NoteDetailEditorView: View {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url else { return }
                     DispatchQueue.main.async {
-                        NoteAttachments.insert(NoteAttachments.save(files: [url], root: root), into: &editableContent)
+                        insertPictureLinks(NoteAttachments.save(files: [url], root: root))
                     }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
@@ -729,11 +734,22 @@ public struct NoteDetailEditorView: View {
                     guard let data else { return }
                     DispatchQueue.main.async {
                         guard let markdown = try? Attachments.save(imageData: data, root: root) else { return }
-                        NoteAttachments.insert([markdown], into: &editableContent)
+                        insertPictureLinks([markdown])
                     }
                 }
             }
         }
+    }
+
+    /// Puts picture links into the text at the cursor, or at the end when the cursor is not in the text,
+    /// and puts the cursor after them
+    private func insertPictureLinks(_ markdown: [String]) {
+        guard !markdown.isEmpty else { return }
+        let result = NoteAttachments.inserting(markdown, into: editableContent,
+                                               at: NoteAttachments.selection(showing: editableContent))
+        editableContent = result.text
+        let text = result.text
+        DispatchQueue.main.async { EditorFocus.focusTextView(showing: text, atOffset: result.cursor) }
     }
 
     private func removeAttachment(_ link: Attachments.Link) {

@@ -171,6 +171,28 @@ final class MacAppUITests: XCTestCase {
         XCTAssertEqual(noteFiles().map(\.folder), ["Projects/Work"])
     }
 
+    /// ⌘V with a picture on the pasteboard saves it and puts its link where the cursor is
+    func testPastingAPictureAddsItToTheNote() throws {
+        let file = try writeNote("Paste test\nfirst line")
+        launch()
+        openNote(titled: "Paste test")
+        let text = app.textViews["noteText"]
+        text.click()
+        text.typeKey(.downArrow, modifierFlags: .command)
+
+        let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in
+            NSColor.systemOrange.setFill(); rect.fill(); return true
+        }
+        let png = NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setData(png, forType: .png)
+        text.typeKey("v", modifierFlags: .command)
+
+        XCTAssertTrue(waitUntil { (try? String(contentsOf: file, encoding: .utf8))?.contains("![](attachments/") == true },
+                      "the link is saved in the note")
+        XCTAssertTrue(app.scrollViews["attachmentStrip"].waitForExistence(timeout: 5))
+    }
+
     /// A note with a picture shows it in a row under the text; taking it out of the note leaves the file
     func testAPictureInANoteShowsUnderItsTextAndCanBeTakenOut() throws {
         let pictures = folder.appendingPathComponent("attachments")

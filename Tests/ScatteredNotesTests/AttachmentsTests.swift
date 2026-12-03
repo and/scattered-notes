@@ -120,3 +120,20 @@ final class AttachmentLayoutTests: XCTestCase {
         preview.layoutSubtreeIfNeeded()
     }
 }
+
+final class PictureLinkInsertTests: XCTestCase {
+    @MainActor
+    func testLinksGoOnLinesOfTheirOwnAtTheCursorOrAtTheEnd() {
+        let link = ["![](attachments/a.png)"]
+        // Mid-line: the link gets a line of its own and the cursor goes after it
+        let mid = NoteAttachments.inserting(link, into: "image test more", at: NSRange(location: 10, length: 0))
+        XCTAssertEqual(mid.text, "image test\n![](attachments/a.png)\n more")
+        XCTAssertEqual((mid.text as NSString).substring(to: mid.cursor), "image test\n![](attachments/a.png)\n")
+        // At the start of an empty line
+        XCTAssertEqual(NoteAttachments.inserting(link, into: "a\n\nb", at: NSRange(location: 2, length: 0)).text, "a\n![](attachments/a.png)\n\nb")
+        // No cursor in the text: at the end
+        let end = NoteAttachments.inserting(link, into: "image test", at: nil)
+        XCTAssertEqual(end.text, "image test\n![](attachments/a.png)\n")
+        XCTAssertEqual(end.cursor, (end.text as NSString).length)
+    }
+}

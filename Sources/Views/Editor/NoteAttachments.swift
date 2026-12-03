@@ -2,6 +2,12 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension Notification.Name {
+    /// Picture links to put in at the cursor of the note whose id is `userInfo["noteID"]`; the links are
+    /// `userInfo["markdown"]`
+    static let addPictureLinks = Notification.Name("ScatteredNotes.addPictureLinks")
+}
+
 /// Putting pictures into a note on the Mac: dropped on the text, pasted with ⌘V, or picked with Add Picture….
 /// Each is saved in the attachments folder (see `Attachments`) and its link goes in where the cursor is.
 @MainActor
@@ -18,22 +24,27 @@ enum NoteAttachments {
         }
     }
 
-    /// Puts `markdown` on lines of its own at the cursor in the open note's text, or at the end of the text
-    /// when the cursor is not in it. Goes through the text view, so ⌘Z takes it out again.
-    static func insert(_ markdown: [String], into content: inout String) {
-        guard !markdown.isEmpty else { return }
-        let block = markdown.joined(separator: "\n")
-        if let window = NSApp.keyWindow, !(window is NSPanel),
-           let textView = window.firstResponder as? NSTextView, textView.isEditable, !textView.isFieldEditor,
-           EditorFocus.openNoteID != nil {
-            let ns = textView.string as NSString
-            let at = textView.selectedRange()
-            let before = at.location > 0 && ns.character(at: at.location - 1) != 10 ? "\n" : ""
-            let after = NSMaxRange(at) < ns.length && ns.character(at: NSMaxRange(at)) != 10 ? "\n" : ""
-            textView.insertText(before + block + "\n" + after, replacementRange: at)
-            return
+    /// `content` with `markdown` put in on lines of its own at `selection` (replacing it), or at the end
+    /// when there is no selection; and where the cursor goes after it, in UTF-16 units
+    static func inserting(_ markdown: [String], into content: String, at selection: NSRange?) -> (text: String, cursor: Int) {
+        let ns = content as NSString
+        guard !markdown.isEmpty else { return (content, selection?.location ?? ns.length) }
+        guard let at = selection, NSMaxRange(at) <= ns.length else {
+            let text = Attachments.appending(markdown, to: content)
+            return (text, (text as NSString).length)
         }
-        content = Attachments.appending(markdown, to: content)
+        // A line break before when the cursor is mid-line; the one after ends the links' line
+        let before = at.location > 0 && ns.character(at: at.location - 1) != 10 ? "\n" : ""
+        let block = before + markdown.joined(separator: "\n") + "\n"
+        return (ns.replacingCharacters(in: at, with: block), at.location + (block as NSString).length)
+    }
+
+    /// Where the cursor is in the open note's text, when the text view shows `content`
+    static func selection(showing content: String) -> NSRange? {
+        guard let window = NSApp.keyWindow, !(window is NSPanel),
+              let textView = window.firstResponder as? NSTextView, textView.isEditable, !textView.isFieldEditor,
+              textView.string == content else { return nil }
+        return textView.selectedRange()
     }
 
     /// Asks for pictures to add, as Add Picture… in the note's menu does
@@ -70,10 +81,11 @@ enum NoteAttachments {
                   let textView = window.firstResponder as? NSTextView, textView.isEditable, !textView.isFieldEditor
             else { return event }
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard EditorFocus.openNoteID != nil, let image = pastedImage(),
+                guard let noteID = EditorFocus.openNoteID, let image = pastedImage(),
                       let markdown = try? Attachments.save(imageData: image.data, typeHint: image.type, root: root()) else { return false }
-                var unused = ""
-                insert([markdown], into: &unused)
+                // The open note's editor puts the link in its text (see NoteDetailEditorView)
+                NotificationCenter.default.post(name: .addPictureLinks, object: nil,
+                                                userInfo: ["noteID": noteID, "markdown": [markdown]])
                 return true
             }
             return handled ? nil : event
