@@ -79,6 +79,9 @@ public sealed class NoteStore : IDisposable
     /// <summary>Raised when a note could not be written. The edit is still in the editor and is retried on the next save.</summary>
     public event EventHandler<Exception>? SaveFailed;
 
+    /// <summary>Raised when a note's file could not be deleted. The note stays.</summary>
+    public event EventHandler<Exception>? DeleteFailed;
+
     /// <summary>Raised when a project could not be created or deleted.</summary>
     public event EventHandler<Exception>? ProjectChangeFailed;
 
@@ -92,13 +95,20 @@ public sealed class NoteStore : IDisposable
     /// <summary>Whether changes made in the folder by other apps are being followed.</summary>
     public bool IsWatching => _watcher is not null;
 
-    public NoteStore(AppSettings settings, bool enableFileWatcher = true, TimeZoneInfo? timeZone = null)
+    /// <param name="loadNow">
+    /// false leaves the store empty until <see cref="LoadAllAsync"/> is called, so an app can show its window
+    /// first and read a large or slow folder without freezing it.
+    /// </param>
+    public NoteStore(AppSettings settings, bool enableFileWatcher = true, TimeZoneInfo? timeZone = null, bool loadNow = true)
     {
         _settings = settings;
         _enableFileWatcher = enableFileWatcher;
         _timeZone = timeZone ?? TimeZoneInfo.Local;
-        LoadAll();
-        if (enableFileWatcher) StartWatching();
+        if (loadNow)
+        {
+            LoadAll();
+            if (enableFileWatcher) StartWatching();
+        }
         _settings.PropertyChanged += OnSettingsChanged;
     }
 
@@ -166,28 +176,76 @@ public sealed class NoteStore : IDisposable
         return LoadError is null;
     }
 
-    private void ReadFolder()
+    /// <summary>
+    /// Counts every change this store makes to its notes. A folder read on another thread is used only when the
+    /// count is still what it was when the read began; otherwise it may be older than a save made meanwhile.
+    /// </summary>
+    private int _version;
+
+    /// <summary>
+    /// <see cref="LoadAll"/> with the reading and parsing of files done off the calling thread, so the window
+    /// stays responsive with a large folder or a slow drive. What was read is put in place back on the calling
+    /// thread. If a note was saved here while the folder was being read, it is read again.
+    /// </summary>
+    public async Task LoadAllAsync()
     {
-        SetupDirectories();
-        var projects = DiscoverFolders(ProjectsPath, CategoryType.Project);
-        var areas = DiscoverFolders(AreasPath, CategoryType.Area);
-        var loose = DiscoverLooseFolders();
-        _looseFolders = loose.Select(p => p.Name).ToHashSet(StringComparer.FromComparison(PathComparison));
-        // A loose folder named like a project in Projects/ shows once; its notes still load
-        Projects = projects.Concat(loose.Where(l => !projects.Any(p => string.Equals(p.Name, l.Name, StringComparison.OrdinalIgnoreCase))))
-            .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
-            .ToList();
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var version = _version;
+            var root = RootPath;
+            var cache = new Dictionary<string, CachedFile>(_fileCache, StringComparer.OrdinalIgnoreCase);
+            FolderSnapshot? snapshot = null;
+            Exception? error = null;
+            await Task.Run(() =>
+            {
+                try
+                {
+                    snapshot = ReadSnapshot(root, cache);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    error = e;
+                }
+            });
+            if (version != _version || !SamePath(root, RootPath)) continue;
+            if (snapshot is not null) Apply(snapshot);
+            LoadError = error;
+            if (error is null && _enableFileWatcher && _watcher is null) StartWatching();
+            Changed?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+        // Saves keep coming in; read it here and now
+        LoadAll();
+    }
+
+    /// <summary>What a read of the notes folder found. Made on any thread; nothing in the store is touched.</summary>
+    private sealed record FolderSnapshot(
+        List<ProjectArea> Projects, HashSet<string> LooseFolders, List<Note> Notes, Dictionary<string, CachedFile> Files, bool HasAreas);
+
+    private void ReadFolder() => Apply(ReadSnapshot(RootPath, _fileCache));
+
+    /// <param name="cache">Files as last parsed; one whose time and size are unchanged is not read again. Only read here.</param>
+    private static FolderSnapshot ReadSnapshot(string root, IReadOnlyDictionary<string, CachedFile> cache)
+    {
+        var inboxPath = Path.Combine(root, "Inbox");
+        var projectsPath = Path.Combine(root, "Projects");
+        var areasPath = Path.Combine(root, "Areas");
+        Directory.CreateDirectory(root);
+        var projects = DiscoverFolders(projectsPath, CategoryType.Project);
+        var areas = DiscoverFolders(areasPath, CategoryType.Area);
+        var loose = DiscoverLooseFolders(root);
+        var files = new Dictionary<string, CachedFile>(StringComparer.OrdinalIgnoreCase);
 
         var loaded = new List<Note>();
-        loaded.AddRange(LoadNotes(InboxPath, CategoryType.Inbox, null));
+        loaded.AddRange(LoadNotes(inboxPath, CategoryType.Inbox, null, cache, files));
         // Notes at the top of the notes folder, as in an Obsidian vault, show in the Inbox
-        loaded.AddRange(LoadNotes(RootPath, CategoryType.Inbox, null));
+        loaded.AddRange(LoadNotes(root, CategoryType.Inbox, null, cache, files));
         foreach (var project in projects)
-            loaded.AddRange(LoadNotes(Path.Combine(ProjectsPath, project.Name), CategoryType.Project, project.Name));
+            loaded.AddRange(LoadNotes(Path.Combine(projectsPath, project.Name), CategoryType.Project, project.Name, cache, files));
         foreach (var folder in loose)
-            loaded.AddRange(LoadNotes(Path.Combine(RootPath, folder.Name), CategoryType.Project, folder.Name));
+            loaded.AddRange(LoadNotes(Path.Combine(root, folder.Name), CategoryType.Project, folder.Name, cache, files));
         foreach (var area in areas)
-            loaded.AddRange(LoadNotes(Path.Combine(AreasPath, area.Name), CategoryType.Area, area.Name));
+            loaded.AddRange(LoadNotes(Path.Combine(areasPath, area.Name), CategoryType.Area, area.Name, cache, files));
 
         // Two files can hold the same note: a crash while moving it leaves its file in two folders, and a sync
         // service that could not merge two edits keeps the losing one beside the note ("… (conflicted copy).md",
@@ -206,11 +264,27 @@ public sealed class NoteStore : IDisposable
             if (winner.FilePath == note.FilePath) shown.Add(note);
             else if (ConflictCopy(winner, note) is { } copy && ids.Add(copy.Id)) shown.Add(copy);
         }
-        loaded = shown;
+
+        return new FolderSnapshot(
+            // A loose folder named like a project in Projects/ shows once; its notes still load
+            projects.Concat(loose.Where(l => !projects.Any(p => string.Equals(p.Name, l.Name, StringComparison.OrdinalIgnoreCase))))
+                .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
+                .ToList(),
+            loose.Select(p => p.Name).ToHashSet(StringComparer.FromComparison(PathComparison)),
+            shown, files, Directory.Exists(areasPath));
+    }
+
+    /// <summary>Puts what a read of the folder found in place. Only on the thread the store is used from.</summary>
+    private void Apply(FolderSnapshot snapshot)
+    {
+        _looseFolders = snapshot.LooseFolders;
+        Projects = snapshot.Projects;
 
         // Forget files that are gone, so the caches never outgrow the folder
-        var loadedPaths = loaded.Select(n => n.FilePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in _fileCache.Keys.Where(p => !loadedPaths.Contains(p)).ToList()) Forget(path);
+        foreach (var path in _fileCache.Keys.Where(p => !snapshot.Files.ContainsKey(p)).ToList()) Forget(path);
+        foreach (var (path, file) in snapshot.Files) Remember(path, file.Modified, file.Size, file.Note);
+
+        var loaded = snapshot.Notes.ToList();
         // A note still waiting to be written shows as edited, not as the older text on disk
         foreach (var (id, waiting) in _unsaved.ToList())
         {
@@ -226,8 +300,9 @@ public sealed class NoteStore : IDisposable
         foreach (var id in _peopleCache.Keys.Where(id => !liveIds.Contains(id)).ToList()) _peopleCache.Remove(id);
 
         _notes = loaded;
+        _version++;
         SortNotes();
-        if (Directory.Exists(AreasPath) || _notes.Any(n => n.CategoryType == CategoryType.Area)) MoveAreaNotesToInbox();
+        if (snapshot.HasAreas || _notes.Any(n => n.CategoryType == CategoryType.Area)) MoveAreaNotesToInbox();
     }
 
     /// <summary>
@@ -291,10 +366,10 @@ public sealed class NoteStore : IDisposable
             .ToList();
     }
 
-    private List<ProjectArea> DiscoverLooseFolders()
+    private static List<ProjectArea> DiscoverLooseFolders(string root)
     {
-        if (!Directory.Exists(RootPath)) return [];
-        return Directory.EnumerateDirectories(RootPath)
+        if (!Directory.Exists(root)) return [];
+        return Directory.EnumerateDirectories(root)
             .Where(dir => !IsHidden(dir) && !AppFolders.Contains(Path.GetFileName(dir), StringComparer.OrdinalIgnoreCase))
             .Where(dir => Directory.EnumerateFiles(dir, "*.md").Any(f => !IsHidden(f)))
             .Select(dir => new ProjectArea(Path.GetFileName(dir), CategoryType.Project, ReadIcon(dir)))
@@ -315,14 +390,15 @@ public sealed class NoteStore : IDisposable
         }
     }
 
-    private List<Note> LoadNotes(string directory, CategoryType category, string? targetName)
+    private static List<Note> LoadNotes(string directory, CategoryType category, string? targetName,
+        IReadOnlyDictionary<string, CachedFile> cache, Dictionary<string, CachedFile> files)
     {
         if (!Directory.Exists(directory)) return [];
         var result = new List<Note>();
         foreach (var file in Directory.EnumerateFiles(directory))
         {
             if (!file.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || IsHidden(file)) continue;
-            var note = CachedOrParsedNote(file);
+            var note = CachedOrParsedNote(file, cache, files);
             if (note is null) continue;
             // Frontmatter without a destination takes it from the folder
             if (note.CategoryType == CategoryType.Inbox && category != CategoryType.Inbox)
@@ -332,23 +408,28 @@ public sealed class NoteStore : IDisposable
         return result;
     }
 
-    /// <summary>The parsed note at <paramref name="file"/>, read from disk only when the file changed since it was last parsed.</summary>
-    private Note? CachedOrParsedNote(string file)
+    /// <summary>
+    /// The parsed note at <paramref name="file"/>, read from disk only when the file changed since it was last
+    /// parsed. Each file read or still as cached goes into <paramref name="files"/>; one that cannot be read
+    /// does not, so it is read again next time.
+    /// </summary>
+    private static Note? CachedOrParsedNote(string file, IReadOnlyDictionary<string, CachedFile> cache, Dictionary<string, CachedFile> files)
     {
         FileInfo info;
+        cache.TryGetValue(file, out var cached);
         try
         {
             info = new FileInfo(file);
-            if (_fileCache.TryGetValue(file, out var cached) && cached.Modified == info.LastWriteTimeUtc && cached.Size == info.Length)
+            if (cached is not null && cached.Modified == info.LastWriteTimeUtc && cached.Size == info.Length)
+            {
+                files[file] = cached;
                 return cached.Note;
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
         }
-        // A file without an ID of its own (one written by Obsidian, say) keeps the ID it was given when first
-        // read, so a note open in the editor is still the same note after another app changes its file
-        var knownId = _fileCache.TryGetValue(file, out var before) ? before.Note.Id : (Guid?)null;
 
         string? raw;
         try
@@ -358,12 +439,13 @@ public sealed class NoteStore : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // One file that cannot be read (locked, or not allowed) does not stop the other notes from loading
-            Forget(file);
             return null;
         }
         if (raw is null) return null;
-        var note = NoteFormat.Parse(raw, file, knownId);
-        Remember(file, info.LastWriteTimeUtc, info.Length, note);
+        // A file without an ID of its own (one written by Obsidian, say) keeps the ID it was given when first
+        // read, so a note open in the editor is still the same note after another app changes its file
+        var note = NoteFormat.Parse(raw, file, cached?.Note.Id);
+        files[file] = new CachedFile(info.LastWriteTimeUtc, info.Length, note);
         return note;
     }
 
@@ -476,6 +558,7 @@ public sealed class NoteStore : IDisposable
 
     private void KeepUnsaved(Note note, Note? before)
     {
+        _version++;
         // A note already waiting keeps the version it was first typed over
         _unsaved[note.Id] = _unsaved.TryGetValue(note.Id, out var waiting) ? waiting with { Note = note } : new Unsaved(note, before);
         var index = _notes.FindIndex(n => n.Id == note.Id);
@@ -624,11 +707,14 @@ public sealed class NoteStore : IDisposable
             updated = updated with { FilePath = filePath };
         }
 
+        _version++;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
             var text = NoteFormat.Serialize(updated);
-            AtomicFile.WriteAllText(filePath, text);
+            // A file held by a sync client or antivirus is waited for only briefly, since this runs while the
+            // user types: the note is kept and written again in a few seconds (see RetryUnsaved)
+            AtomicFile.WriteAllText(filePath, text, AtomicFile.BriefRetries);
             // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
             RememberWritten(filePath, text);
         }
@@ -642,7 +728,7 @@ public sealed class NoteStore : IDisposable
         {
             try
             {
-                AtomicFile.WithRetry(() => File.Delete(stale));
+                AtomicFile.WithRetry(() => File.Delete(stale), AtomicFile.BriefRetries);
                 Forget(stale);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -663,6 +749,7 @@ public sealed class NoteStore : IDisposable
 
     public void Delete(Note note)
     {
+        _version++;
         if (note.FilePath is { } path && File.Exists(path))
         {
             try
@@ -672,7 +759,7 @@ public sealed class NoteStore : IDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                SaveFailed?.Invoke(this, e);
+                DeleteFailed?.Invoke(this, e);
                 return;
             }
         }

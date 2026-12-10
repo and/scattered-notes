@@ -14,9 +14,16 @@ public static class AtomicFile
     internal static TimeSpan[] RetryDelays { get; set; } =
         [TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(150), TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1000)];
 
-    public static void WriteAllText(string path, string text) => WriteAllBytes(path, Utf8NoBom.GetBytes(text));
+    /// <summary>
+    /// How many of <see cref="RetryDelays"/> a write made while the user waits may use: a fifth of a second in
+    /// all. A caller that keeps what it could not write and writes it again later needs no more.
+    /// </summary>
+    public const int BriefRetries = 2;
 
-    public static void WriteAllBytes(string path, byte[] data)
+    public static void WriteAllText(string path, string text, int maxRetries = int.MaxValue) =>
+        WriteAllBytes(path, Utf8NoBom.GetBytes(text), maxRetries);
+
+    public static void WriteAllBytes(string path, byte[] data, int maxRetries = int.MaxValue)
     {
         var directory = Path.GetDirectoryName(path) ?? ".";
         // Starts with "." and does not end in ".md", so the note loader never picks it up
@@ -28,7 +35,7 @@ public static class AtomicFile
                 stream.Write(data);
                 stream.Flush(flushToDisk: true);
             }
-            WithRetry(() => File.Move(temp, path, overwrite: true));
+            WithRetry(() => File.Move(temp, path, overwrite: true), maxRetries);
         }
         finally
         {
@@ -37,8 +44,9 @@ public static class AtomicFile
     }
 
     /// <summary>Runs a file operation, retrying while the file is locked by another process.</summary>
-    public static void WithRetry(Action operation)
+    public static void WithRetry(Action operation, int maxRetries = int.MaxValue)
     {
+        var retries = Math.Min(maxRetries, RetryDelays.Length);
         for (var attempt = 0; ; attempt++)
         {
             try
@@ -46,11 +54,11 @@ public static class AtomicFile
                 operation();
                 return;
             }
-            catch (IOException e) when (IsLocked(e) && attempt < RetryDelays.Length)
+            catch (IOException e) when (IsLocked(e) && attempt < retries)
             {
                 Thread.Sleep(RetryDelays[attempt]);
             }
-            catch (UnauthorizedAccessException) when (attempt < RetryDelays.Length && OperatingSystem.IsWindows())
+            catch (UnauthorizedAccessException) when (attempt < retries && OperatingSystem.IsWindows())
             {
                 // Windows reports a file being replaced by a sync client as access denied
                 Thread.Sleep(RetryDelays[attempt]);
