@@ -93,7 +93,10 @@ public sealed class NoteStore : IDisposable
     public Exception? LoadError { get; private set; }
 
     /// <summary>Whether changes made in the folder by other apps are being followed.</summary>
-    public bool IsWatching => _watcher is not null;
+    public bool IsWatching => _watcher is not null && !_watchFailed;
+
+    /// <summary>The watcher said it lost track; it is started afresh after the next load.</summary>
+    private volatile bool _watchFailed;
 
     /// <param name="loadNow">
     /// false leaves the store empty until <see cref="LoadAllAsync"/> is called, so an app can show its window
@@ -175,7 +178,7 @@ public sealed class NoteStore : IDisposable
     public bool RetryFolder()
     {
         if (LoadError is not null) LoadAll();
-        if (LoadError is null && _enableFileWatcher && _watcher is null) StartWatching();
+        if (LoadError is null && _enableFileWatcher && !IsWatching) StartWatching();
         return LoadError is null;
     }
 
@@ -213,7 +216,7 @@ public sealed class NoteStore : IDisposable
             if (version != _version || !SamePath(root, RootPath)) continue;
             if (snapshot is not null) Apply(snapshot);
             LoadError = error;
-            if (error is null && _enableFileWatcher && _watcher is null) StartWatching();
+            if (error is null && _enableFileWatcher && !IsWatching) StartWatching();
             Changed?.Invoke(this, EventArgs.Empty);
             return;
         }
@@ -1031,7 +1034,7 @@ public sealed class NoteStore : IDisposable
         finally
         {
             // Whatever happened, changes made by other apps are followed again
-            if (_enableFileWatcher && _watcher is null) StartWatching();
+            if (_enableFileWatcher && !IsWatching) StartWatching();
         }
     }
 
@@ -1059,7 +1062,7 @@ public sealed class NoteStore : IDisposable
         }
         finally
         {
-            if (_enableFileWatcher && _watcher is null) StartWatching();
+            if (_enableFileWatcher && !IsWatching) StartWatching();
         }
     }
 
@@ -1291,13 +1294,17 @@ public sealed class NoteStore : IDisposable
     private void StartWatching()
     {
         StopWatching();
+        _watchFailed = false;
         try
         {
             var watcher = new FileSystemWatcher(RootPath)
             {
                 IncludeSubdirectories = true,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
+                // Room for a sync client writing many files at once; with the default 8 KB such a burst overflows
+                InternalBufferSize = 64 * 1024,
             };
+            watcher.Error += OnWatcherError;
             watcher.Changed += OnFileEvent;
             watcher.Created += OnFileEvent;
             watcher.Deleted += OnFileEvent;
@@ -1321,6 +1328,65 @@ public sealed class NoteStore : IDisposable
         _debounce?.Dispose();
         _debounce = null;
         _reportedPaths.Clear();
+    }
+
+    /// <summary>
+    /// The system dropped events (too many files changed at once) or stopped watching (a network drive went
+    /// away). What changed meanwhile is unknown, so the folder is read again, and watching starts afresh once
+    /// that read is done (see <see cref="LoadAllAsync"/> and <see cref="RetryFolder"/>).
+    /// </summary>
+    internal void OnWatcherError(object sender, ErrorEventArgs e)
+    {
+        _watchFailed = true;
+        FilesChangedExternally?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Looks whether the folder still is as the app last read it, and reads it again when it is not. For the
+    /// moments a change may have gone unnoticed: when the window comes to the front after a while, or on drives
+    /// that do not report changes made by other computers (network shares). Nothing happens, and nothing is
+    /// redrawn, when nothing changed. The looking is done off the calling thread.
+    /// </summary>
+    public async Task<bool> ReloadIfFolderChangedAsync()
+    {
+        var root = RootPath;
+        var projects = Projects.Select(p => p.Name).ToHashSet(StringComparer.FromComparison(PathComparison));
+        if (!await Task.Run(() => DiffersFromKnown(root, projects))) return false;
+        await LoadAllAsync();
+        return true;
+    }
+
+    private bool DiffersFromKnown(string root, HashSet<string> projects)
+    {
+        try
+        {
+            var folders = new List<string> { Path.Combine(root, "Inbox"), root };
+            var names = DiscoverFolders(Path.Combine(root, "Projects"), CategoryType.Project).Select(p => p.Name).ToList();
+            folders.AddRange(names.Select(n => Path.Combine(root, "Projects", n)));
+            var loose = DiscoverLooseFolders(root).Select(p => p.Name).ToList();
+            folders.AddRange(loose.Select(n => Path.Combine(root, n)));
+            folders.AddRange(DiscoverFolders(Path.Combine(root, "Areas"), CategoryType.Area).Select(a => Path.Combine(root, "Areas", a.Name)));
+            // A project made or removed elsewhere
+            if (!projects.SetEquals(names.Concat(loose))) return true;
+
+            var seen = 0;
+            foreach (var folder in folders.Where(Directory.Exists))
+            {
+                foreach (var file in Directory.EnumerateFiles(folder))
+                {
+                    if (!file.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || IsHidden(file)) continue;
+                    seen++;
+                    if (ChangedSinceKnown(file)) return true;
+                }
+            }
+            // Fewer than were read: one is gone
+            return seen != _knownFiles.Count;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Reading the folder again says what is wrong with it
+            return true;
+        }
     }
 
     private void OnFileEvent(object sender, FileSystemEventArgs e)

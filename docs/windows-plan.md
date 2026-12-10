@@ -109,6 +109,9 @@ The Mac rules carry over, plus Windows behaviours:
 - **Watcher.** `FileSystemWatcher` with debounce. The app's own writes are told apart by the modification time
   and size they left on disk, not by when they happened, so a change made elsewhere while the app saves is
   still read.
+- **Changes the watcher misses.** When the watcher reports an error (too many changes at once, a network drive
+  gone), the folder is read again and the watcher is started afresh. When the window comes to the front, the app
+  looks at the files' times and sizes and reads the folder again only if something differs.
 - **Changed elsewhere.** Before a note is saved, its file is checked against what the app last read or wrote.
   A newer version with nothing typed here is shown at once. With unsaved typing a bar offers **Reload** or
   **Keep Mine**, and leaving the note first keeps the typing as "<title> (conflicting copy)", as on the Mac.
