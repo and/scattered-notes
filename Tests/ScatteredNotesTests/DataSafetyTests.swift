@@ -59,7 +59,8 @@ final class DataSafetyTests: XCTestCase {
                 isPinned: Bool.random(using: &rng)
             )
             let parsed = Note.parse(from: note.serializeToMarkdown())
-            XCTAssertEqual(parsed.content, note.content, "content changed in iteration \(i): \(note.content.debugDescription)")
+            // A two-character line break (CR LF) is read as a plain one; nothing else about the text changes
+            XCTAssertEqual(parsed.content, note.content.replacingOccurrences(of: "\r\n", with: "\n"), "content changed in iteration \(i): \(note.content.debugDescription)")
             XCTAssertEqual(parsed.id, note.id, "id changed in iteration \(i)")
             XCTAssertEqual(parsed.categoryType, note.categoryType)
             XCTAssertEqual(parsed.isPinned, note.isPinned)
@@ -145,7 +146,8 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertEqual(reloaded.notes.count, 25)
         XCTAssertEqual(mdFiles(in: root).count, 25)
         for note in reloaded.notes {
-            XCTAssertEqual(note.content, expected[note.id], "note \(note.title) differs after reload")
+            // A two-character line break (CR LF) is kept as a plain one; nothing else about the text changes
+            XCTAssertEqual(note.content, expected[note.id]?.replacingOccurrences(of: "\r\n", with: "\n"), "note \(note.title) differs after reload")
         }
     }
 
@@ -448,5 +450,37 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "# Plan: a/b\n\ntyped text")
         XCTAssertEqual(file.deletingLastPathComponent().path, folder.path)
         XCTAssertEqual(manager.saveFailure?.keptAt, file)
+    }
+
+    // MARK: - Files from Windows: two-character line breaks and a byte-order mark
+
+    private let windowsFile = "---\r\nid: 02EFF95A-1111-4B5B-9C8E-1234567890AB\r\ntitle: \"From Windows\"\r\ntype: inbox\r\ncreated_at: 2026-11-01T10:00:00.000Z\r\nupdated_at: 2026-11-01T10:00:00.000Z\r\nrating: 4\r\n---\r\n\r\n- [ ] a\r\n- [ ] b\r\ntext"
+
+    func testAWindowsFileIsReadWholeAndWrittenBackAsItWas() throws {
+        for file in [windowsFile, "\u{FEFF}" + windowsFile] {
+            let note = Note.parse(from: file)
+            XCTAssertEqual(note.id.uuidString, "02EFF95A-1111-4B5B-9C8E-1234567890AB")
+            XCTAssertEqual(note.title, "From Windows")
+            XCTAssertEqual(note.content, "- [ ] a\n- [ ] b\ntext", "plain line breaks in memory")
+            XCTAssertEqual(note.extraFrontmatter, "rating: 4")
+            XCTAssertEqual(note.serializeToMarkdown(), file, "saved in the form it was read in")
+        }
+    }
+
+    func testTickingInAWindowsFileKeepsEveryLineWhereItWas() {
+        var note = Note.parse(from: windowsFile)
+        note.content = Note.togglingChecklistLine(0, in: note.content)
+        XCTAssertTrue(note.content.hasPrefix("- [x] a"), note.content)
+        XCTAssertEqual(note.content.components(separatedBy: "\n").count, 3, "no blank lines between the lines")
+        let saved = note.serializeToMarkdown()
+        XCTAssertFalse(saved.replacingOccurrences(of: "\r\n", with: "").contains("\n"), "every line break is still CR LF")
+        XCTAssertEqual(saved.components(separatedBy: "---\r\n").count, 3, "one frontmatter block")
+    }
+
+    func testCRLFPastedIntoAPlainFileIsReadAsPlainBreaks() {
+        let note = Note.parse(from: Note(title: "Plain", content: "one\r\ntwo\nthree").serializeToMarkdown())
+        XCTAssertEqual(note.content, "one\ntwo\nthree")
+        XCTAssertFalse(note.fileForm.crlf)
+        XCTAssertFalse(note.serializeToMarkdown().contains("\r"))
     }
 }

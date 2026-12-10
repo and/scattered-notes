@@ -13,6 +13,21 @@ public struct Note: Identifiable, Hashable, Sendable {
     public var isPinned: Bool
     /// Frontmatter lines the app does not use, e.g. Obsidian properties, kept as written and saved back unchanged
     public var extraFrontmatter: String
+    /// How the note's file is written, which is not part of what the note says; see `FileForm`
+    public var fileForm: FileForm
+
+    /// What an editor on Windows gives a text file: line breaks of two characters (CR LF) and sometimes a
+    /// byte-order mark at the start. In memory a note's text always has plain line breaks and no mark, so
+    /// every line is found the same way; the file is written back in the form it was read in, so a note
+    /// shared with a Windows app is not rewritten from end to end.
+    public struct FileForm: Hashable, Sendable {
+        public var crlf = false
+        public var byteOrderMark = false
+        public init(crlf: Bool = false, byteOrderMark: Bool = false) {
+            self.crlf = crlf
+            self.byteOrderMark = byteOrderMark
+        }
+    }
     
     public init(
         id: UUID = UUID(),
@@ -25,7 +40,8 @@ public struct Note: Identifiable, Hashable, Sendable {
         tags: [String] = [],
         filePath: URL? = nil,
         isPinned: Bool = false,
-        extraFrontmatter: String = ""
+        extraFrontmatter: String = "",
+        fileForm: FileForm = FileForm()
     ) {
         self.id = id
         self.title = title
@@ -38,6 +54,7 @@ public struct Note: Identifiable, Hashable, Sendable {
         self.filePath = filePath
         self.isPinned = isPinned
         self.extraFrontmatter = extraFrontmatter
+        self.fileForm = fileForm
     }
     
     public var displayTitle: String {
@@ -239,7 +256,12 @@ extension Note {
             fm += extraFrontmatter + "\n"
         }
         fm += "---\n\n"
-        return fm + content
+        var text = fm + content
+        if fileForm.crlf {
+            // Through plain breaks first, so a CR LF typed or pasted into the text is not doubled
+            text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: "\r\n")
+        }
+        return fileForm.byteOrderMark ? "\u{FEFF}" + text : text
     }
     
     /// Splits `---` delimited frontmatter from the body without altering the body. The closing
@@ -313,7 +335,21 @@ extension Note {
         return result
     }
     
-    public static func parse(from rawContent: String, fileURL: URL? = nil) -> Note {
+    public static func parse(from fileText: String, fileURL: URL? = nil) -> Note {
+        // See `FileForm`: the mark and the two-character line breaks are taken off here and put back on saving
+        var rawContent = fileText
+        var fileForm = FileForm()
+        if rawContent.unicodeScalars.first == "\u{FEFF}" {
+            fileForm.byteOrderMark = true
+            rawContent.unicodeScalars.removeFirst()
+        }
+        if rawContent.contains("\r\n") {
+            // The file's own form is that of its first line break; a few CR LF pasted into a plain file stay plain
+            if let first = rawContent.unicodeScalars.firstIndex(of: "\n"), first > rawContent.unicodeScalars.startIndex {
+                fileForm.crlf = rawContent.unicodeScalars[rawContent.unicodeScalars.index(before: first)] == "\r"
+            }
+            rawContent = rawContent.replacingOccurrences(of: "\r\n", with: "\n")
+        }
         var id = UUID()
         var title = ""
         var hasTitle = false
@@ -430,7 +466,8 @@ extension Note {
             tags: tags,
             filePath: fileURL,
             isPinned: isPinned,
-            extraFrontmatter: extraFrontmatter
+            extraFrontmatter: extraFrontmatter,
+            fileForm: fileForm
         )
         
         // A note without a title of its own, as Obsidian writes them, is named by its file, as in Obsidian

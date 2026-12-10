@@ -577,7 +577,11 @@ public final class NoteStorageManager: ObservableObject {
     /// Writes the note. A note whose file was changed elsewhere since it was last read is not written:
     /// see `SaveResult.changedElsewhere`.
     @discardableResult
-    public func save(note: Note) -> SaveResult {
+    public func save(note given: Note) -> SaveResult {
+        // Text pasted from a Windows app can hold two-character line breaks. A note's text has plain ones
+        // (see `Note.FileForm`), so what is kept in memory is what reading the file back gives.
+        var note = given
+        if note.content.contains("\r\n") { note.content = note.content.replacingOccurrences(of: "\r\n", with: "\n") }
         // If note already exists, verify something actually changed before updating timestamp and re-sorting
         if let existing = notes.first(where: { $0.id == note.id }) {
             if Self.sameNote(existing, note) {
