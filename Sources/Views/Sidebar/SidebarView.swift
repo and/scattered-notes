@@ -304,7 +304,7 @@ public struct SidebarView: View {
             }
         } message: {
             if let item = itemToDelete {
-                Text("Are you sure you want to delete \"\(item.name)\"? This will remove its directory.")
+                Text("The project \"\(item.name)\" and its notes move to the Trash.")
             }
         }
     }

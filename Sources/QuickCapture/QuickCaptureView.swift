@@ -293,7 +293,7 @@ public struct QuickCaptureView: View {
             if let note = draft {
                 if isBlank {
                     // Everything typed was deleted again
-                    storageManager.delete(note: storageManager.notes.first { $0.id == note.id } ?? note)
+                    storageManager.delete(note: storageManager.notes.first { $0.id == note.id } ?? note, permanently: true)
                 } else if !file(content: noteContent, replacing: storageManager.notes.first(where: { $0.id == note.id })) {
                     storageManager.keepUnsaved(title: "", content: noteContent, noteID: note.id)
                 }

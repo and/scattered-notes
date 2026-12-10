@@ -185,6 +185,51 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertTrue(reloaded.notes.allSatisfy { $0.categoryType == .inbox })
     }
 
+    // MARK: - A delete can be taken back
+
+    @MainActor
+    func testDeletedNotesAndProjectsGoToTheTrash() throws {
+        let fm = FileManager.default
+        let manager = makeManager(root: makeRoot())
+        let trash = makeRoot()
+        try fm.createDirectory(at: trash, withIntermediateDirectories: true)
+        manager.moveToTrash = { try FileManager.default.moveItem(at: $0, to: trash.appendingPathComponent($0.lastPathComponent)) }
+
+        let note = manager.createNote(title: "Idea", content: "Keep this")
+        let file = try XCTUnwrap(note.filePath)
+        manager.delete(note: note)
+        XCTAssertFalse(fm.fileExists(atPath: file.path))
+        XCTAssertTrue(manager.notes.isEmpty)
+        XCTAssertTrue(try String(contentsOf: trash.appendingPathComponent(file.lastPathComponent), encoding: .utf8).contains("Keep this"))
+
+        // A project goes as one folder, with its notes and its icon
+        manager.createProject(name: "Website", icon: "globe")
+        manager.createNote(title: "Landing page", content: "Hero copy", category: .project, targetName: "Website")
+        manager.deleteProject(name: "Website")
+        XCTAssertTrue(manager.projects.isEmpty)
+        XCTAssertTrue(manager.notes.isEmpty)
+        let trashed = trash.appendingPathComponent("Website", isDirectory: true)
+        XCTAssertTrue(fm.fileExists(atPath: trashed.appendingPathComponent(".metadata.json").path))
+        XCTAssertEqual(mdFiles(in: trashed).count, 1)
+
+        // A draft the app made itself and that was emptied again leaves nothing behind
+        let draft = manager.createNote(title: "", content: "x")
+        manager.delete(note: draft, permanently: true)
+        XCTAssertFalse(fm.fileExists(atPath: try XCTUnwrap(draft.filePath).path))
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: trash.path).sorted(), ["Website", file.lastPathComponent].sorted())
+    }
+
+    @MainActor
+    func testANoteIsStillDeletedWhereThereIsNoTrash() throws {
+        struct NoTrash: Error {}
+        let manager = makeManager(root: makeRoot())
+        manager.moveToTrash = { _ in throw NoTrash() }
+        let note = manager.createNote(title: "Idea", content: "Gone")
+        manager.delete(note: note)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(note.filePath).path))
+        XCTAssertTrue(manager.notes.isEmpty)
+    }
+
     // MARK: - A project name is one folder name
 
     func testProjectNameIsOneFolderName() {

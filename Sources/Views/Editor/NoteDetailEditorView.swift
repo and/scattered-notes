@@ -554,7 +554,7 @@ public struct NoteDetailEditorView: View {
                 NotificationCenter.default.post(name: .noteDeleted, object: nil, userInfo: ["id": id])
             }
         } message: {
-            Text("Are you sure you want to delete \"\(note.displayTitle)\"? This will remove the file from disk.")
+            Text("\"\(note.displayTitle)\" moves to the Trash.")
         }
     }
     

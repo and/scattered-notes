@@ -676,12 +676,43 @@ public final class NoteStorageManager: ObservableObject {
         }
     }
     
-    public func delete(note: Note) {
+    /// How a deleted file or folder leaves the notes folder: into the Trash on a Mac, into Recently
+    /// Deleted of the Files app on an iPhone, so a delete by mistake can be taken back. Tests set
+    /// their own, and a test that does not still never fills the Trash of the person running it.
+    var moveToTrash: (URL) throws -> Void = { url in
+        if NSClassFromString("XCTestCase") != nil {
+            let trash = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ScatteredNotes Test Trash/\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: url, to: trash.appendingPathComponent(url.lastPathComponent))
+        } else {
+            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        }
+    }
+
+    /// Moves a file or folder to the Trash. Where there is no Trash (a folder on the iPhone itself,
+    /// some network drives) it is deleted for good, as the Finder does.
+    private func discard(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            try coordinate(writingTo: url, options: .forMoving) { try self.moveToTrash($0) }
+        } catch {
+            try? coordinate(writingTo: url, options: .forDeleting) { try FileManager.default.removeItem(at: $0) }
+        }
+    }
+
+    /// Deletes the note. Its file goes to the Trash, unless `permanently` is set, which is for a
+    /// draft the app made itself and that was emptied again.
+    public func delete(note: Note, permanently: Bool = false) {
         beginInternalOperation()
         defer { endInternalOperation() }
         
         if let fileURL = note.filePath {
-            try? coordinate(writingTo: fileURL, options: .forDeleting) { try FileManager.default.removeItem(at: $0) }
+            if permanently {
+                try? coordinate(writingTo: fileURL, options: .forDeleting) { try FileManager.default.removeItem(at: $0) }
+            } else {
+                discard(fileURL)
+            }
         }
         notes.removeAll { $0.id == note.id }
         agendaCache[note.id] = nil
@@ -839,7 +870,8 @@ public final class NoteStorageManager: ObservableObject {
         if !FileManager.default.fileExists(atPath: dir.path), let folder = looseFolders[name.lowercased()] {
             deleteLooseFolderNotes(folder)
         } else {
-            try? FileManager.default.removeItem(at: dir)
+            // The whole folder as one item, so Put Back in the Trash brings the project back as it was
+            discard(dir)
         }
         loadAll()
     }
@@ -850,7 +882,7 @@ public final class NoteStorageManager: ObservableObject {
         let fileManager = FileManager.default
         let files = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         for file in files where file.pathExtension.lowercased() == "md" {
-            try? fileManager.removeItem(at: file)
+            discard(file)
         }
         let rest = (try? fileManager.contentsOfDirectory(atPath: dir.path)) ?? []
         if rest.allSatisfy({ $0 == ".DS_Store" || $0 == ".metadata.json" }) {
