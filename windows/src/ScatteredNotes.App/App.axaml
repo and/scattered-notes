@@ -74,6 +74,19 @@
       <Setter Property="Padding" Value="6" />
       <Setter Property="CornerRadius" Value="6" />
     </Style>
+    <!-- Where the keyboard is: a Dashboard row, and a link or picture in a note's preview. The hover tint alone
+         is too faint to see -->
+    <Style Selector="Border.agendaRow:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource WcagBlue}" />
+    </Style>
+    <Style Selector="Border.previewLink:focus-visible">
+      <Setter Property="BorderBrush" Value="{DynamicResource WcagBlue}" />
+    </Style>
+    <Style Selector="TextBlock.previewLink:focus-visible">
+      <Setter Property="Background" Value="{DynamicResource WcagSelection}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+
     <Style Selector="Button.link">
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />

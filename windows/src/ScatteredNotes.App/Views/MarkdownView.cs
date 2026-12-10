@@ -197,15 +197,13 @@ internal sealed class MarkdownView : UserControl
                     target.Add(new InlineUIContainer(PictureView(picture)));
                     break;
                 case LinkInline link:
-                    var text = new TextBlock { TextDecorations = TextDecorations.Underline, Classes = { "WcagBlue" }, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
+                    var text = new TextBlock { TextDecorations = TextDecorations.Underline, Classes = { "WcagBlue" } };
                     AddInlines(text.Inlines!, link, style);
                     if (text.Inlines!.Count == 0) text.Text = link.Url;
                     var url = link.Url;
-                    text.PointerPressed += (_, _) =>
-                    {
-                        if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
-                            Process.Start(new ProcessStartInfo(uri.ToString()) { UseShellExecute = true });
-                    };
+                    var words = string.Concat(link.Descendants<LiteralInline>().Select(l => l.Content.ToString()));
+                    if (url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "mailto")
+                        ActsAsLink(text, words.Length > 0 ? words : url, () => Open(uri.ToString()));
                     target.Add(new InlineUIContainer(text));
                     break;
                 case AutolinkInline autolink:
@@ -258,20 +256,46 @@ internal sealed class MarkdownView : UserControl
         }
         if (file is null && !isWeb) return view;
 
-        view.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
-        if (view is Image) ToolTip.SetTip(view, "Open the picture");
-        view.PointerPressed += (_, _) =>
+        if (view is Image)
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(file ?? uri!.ToString()) { UseShellExecute = true })?.Dispose();
-            }
-            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
-            {
-                // Nothing on this system opens it
-            }
-        };
+            ToolTip.SetTip(view, "Open the picture");
+            // A picture has no background to show the keyboard focus with, so a frame around it does
+            view = new Border { Child = view, BorderThickness = new Thickness(2), HorizontalAlignment = HorizontalAlignment.Left };
+        }
+        ActsAsLink(view, alt.Length > 0 ? $"Picture: {alt}" : $"Picture: {name}", () => Open(file ?? uri!.ToString()));
         return view;
+    }
+
+    /// <summary>
+    /// Makes a piece of the preview work as a link: a click opens it, and so do Enter and Space once Tab has
+    /// brought the keyboard to it. A screen reader is told it is a link and what it is called.
+    /// </summary>
+    private static void ActsAsLink(Control view, string name, Action open)
+    {
+        view.Classes.Add("previewLink");
+        view.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+        view.Focusable = true;
+        Avalonia.Automation.AutomationProperties.SetName(view, name);
+        Avalonia.Automation.AutomationProperties.SetControlTypeOverride(view, Avalonia.Automation.Peers.AutomationControlType.Hyperlink);
+        view.PointerPressed += (_, _) => open();
+        view.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (Avalonia.Input.Key.Enter or Avalonia.Input.Key.Space) || e.KeyModifiers != Avalonia.Input.KeyModifiers.None) return;
+            e.Handled = true;
+            open();
+        };
+    }
+
+    private static void Open(string target)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            // Nothing on this system opens it
+        }
     }
 
     /// <summary>Pictures as drawn, kept so the preview does not read and scale every file again each time it is drawn.</summary>
