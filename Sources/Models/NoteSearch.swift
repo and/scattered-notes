@@ -21,64 +21,126 @@ public enum NoteSearch {
     public static func search(_ query: String, in notes: [Note], limit: Int = 50) -> [SearchResult] {
         let terms = terms(in: query)
         guard !terms.isEmpty else { return [] }
-
-        var results: [SearchResult] = []
-        for note in notes {
-            if let result = match(note, terms: terms) { results.append(result) }
+        let needles = terms.map { term -> (tagOnly: Bool, bytes: [UInt8]) in
+            term.hasPrefix("#") ? (true, folded(String(term.dropFirst()))) : (false, folded(term))
         }
-        results.sort {
+
+        var scored: [(note: Note, score: Int, inBody: String?)] = []
+        lock.lock()
+        if texts.count > notes.count * 2 + 100 {
+            // Notes that are gone must not stay in memory
+            let live = Set(notes.map(\.id))
+            texts = texts.filter { live.contains($0.key) }
+        }
+        for note in notes {
+            if let hit = match(note, text: text(of: note), terms: terms, needles: needles) {
+                scored.append((note, hit.score, hit.inBody))
+            }
+        }
+        lock.unlock()
+        scored.sort {
             if $0.score != $1.score { return $0.score > $1.score }
             return $0.note.updatedAt > $1.note.updatedAt
         }
-        return Array(results.prefix(limit))
+        // Only the notes that are shown get a snippet: finding the place in the text as written is the slow part
+        return scored.prefix(limit).map { hit in
+            let snippet = hit.inBody.flatMap { term in
+                hit.note.content.range(of: term, options: options).map { makeSnippet(in: hit.note.content, around: $0) }
+            }
+            return SearchResult(note: hit.note, score: hit.score, snippet: snippet)
+        }
     }
 
-    private static func match(_ note: Note, terms: [String]) -> SearchResult? {
-        var score = 0
-        var snippet: String?
-        let title = note.displayTitle
-        let destination = note.destinationDisplay
+    // MARK: - Folded text
 
-        for term in terms {
-            if term.hasPrefix("#") {
-                let tag = String(term.dropFirst())
-                guard let hit = note.tags.first(where: { $0.range(of: tag, options: options) != nil }) else { return nil }
-                score += hit.compare(tag, options: options) == .orderedSame ? 12 : 8
+    /// A note's words without case and accents, as bytes, so a search is a plain byte search. Comparing
+    /// without case and accents on the text as written took about a second per keystroke at 5,000 notes.
+    private struct FoldedText {
+        /// What the bytes were made from; a note that changed is folded again
+        let title: String
+        let content: String
+        let tags: [String]
+        let target: String?
+
+        let foldedTitle: [UInt8]
+        let foldedTags: [[UInt8]]
+        let foldedDestination: [UInt8]
+        let foldedContent: [UInt8]
+    }
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var texts: [UUID: FoldedText] = [:]
+
+    private static func folded(_ text: String) -> [UInt8] {
+        Array(text.folding(options: options, locale: nil).utf8)
+    }
+
+    /// Call with `lock` held
+    private static func text(of note: Note) -> FoldedText {
+        if let known = texts[note.id], known.content == note.content, known.title == note.title,
+           known.tags == note.tags, known.target == note.targetName {
+            return known
+        }
+        let made = FoldedText(
+            title: note.title, content: note.content, tags: note.tags, target: note.targetName,
+            foldedTitle: folded(note.displayTitle), foldedTags: note.tags.map(folded),
+            foldedDestination: folded(note.destinationDisplay), foldedContent: folded(note.content))
+        texts[note.id] = made
+        return made
+    }
+
+    /// Where `needle` first is in `text` at or after `start`
+    private static func find(_ needle: [UInt8], in text: [UInt8], from start: Int = 0) -> Int? {
+        guard !needle.isEmpty, text.count - start >= needle.count else { return nil }
+        return text.withUnsafeBytes { hay in
+            needle.withUnsafeBytes { pin in
+                guard let found = memmem(hay.baseAddress! + start, hay.count - start, pin.baseAddress!, pin.count) else { return nil }
+                return hay.baseAddress!.distance(to: UnsafeRawPointer(found))
+            }
+        }
+    }
+
+    /// The score of a note that matches every term, and the first term found in its body, for the snippet
+    private static func match(_ note: Note, text: FoldedText, terms: [String], needles: [(tagOnly: Bool, bytes: [UInt8])]) -> (score: Int, inBody: String?)? {
+        var score = 0
+        var inBody: String?
+
+        for (index, needle) in needles.enumerated() {
+            let term = needle.bytes
+            if needle.tagOnly {
+                guard let hit = text.foldedTags.first(where: { find(term, in: $0) != nil }) else { return nil }
+                score += hit == term ? 12 : 8
                 continue
             }
 
             var matched = false
-            if let range = title.range(of: term, options: options) {
+            if let at = find(term, in: text.foldedTitle) {
                 matched = true
-                score += range.lowerBound == title.startIndex ? 14 : 10
+                score += at == 0 ? 14 : 10
             }
-            if note.tags.contains(where: { $0.range(of: term, options: options) != nil }) {
+            if text.foldedTags.contains(where: { find(term, in: $0) != nil }) {
                 matched = true
                 score += 6
             }
-            if destination.range(of: term, options: options) != nil {
+            if find(term, in: text.foldedDestination) != nil {
                 matched = true
                 score += 3
             }
-            if let range = note.content.range(of: term, options: options) {
+            var count = 0
+            var from = 0
+            while count < 6, let at = find(term, in: text.foldedContent, from: from) {
+                count += 1
+                from = at + term.count
+            }
+            if count > 0 {
                 matched = true
-                score += 1 + min(occurrences(of: term, in: note.content), 5)
-                if snippet == nil { snippet = makeSnippet(in: note.content, around: range) }
+                score += 1 + min(count, 5)
+                if inBody == nil { inBody = terms[index] }
             }
             if !matched { return nil }
         }
         if note.isPinned { score += 1 }
-        return SearchResult(note: note, score: score, snippet: snippet)
-    }
-
-    private static func occurrences(of term: String, in text: String) -> Int {
-        var count = 0
-        var searchRange = text.startIndex..<text.endIndex
-        while count < 6, let found = text.range(of: term, options: options, range: searchRange) {
-            count += 1
-            searchRange = found.upperBound..<text.endIndex
-        }
-        return count
+        return (score, inBody)
     }
 
     /// About 90 characters of one line around the match, with ellipses where it was cut.

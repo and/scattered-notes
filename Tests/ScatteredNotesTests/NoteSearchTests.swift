@@ -53,4 +53,36 @@ final class NoteSearchTests: XCTestCase {
         let result = try XCTUnwrap(NoteSearch.search("groceries", in: [note("Groceries", "milk")]).first)
         XCTAssertNil(result.snippet)
     }
+
+    // MARK: - Speed
+
+    private func manyNotes(_ count: Int) -> [Note] {
+        let words = ["meeting", "budget", "Zürich", "plan", "review", "garden", "invoice", "résumé", "travel", "ideas",
+                     "project", "dentist", "school", "recipe", "holiday", "report", "client", "weekend", "birthday", "repair"]
+        return (0..<count).map { n in
+            var body = ""
+            for line in 0..<40 {
+                body += (0..<8).map { words[(n * 7 + line * 3 + $0 * 5) % words.count] }.joined(separator: " ") + " \(n)-\(line)\n"
+            }
+            if n % 500 == 0 { body += "call the bank about the Señor account\n" }
+            return note("Note \(n) \(words[n % words.count])", body, tags: n % 3 == 0 ? ["work"] : [], updated: TimeInterval(n))
+        }
+    }
+
+    func testSearchOfFiveThousandNotesIsFastEnoughToTypeIn() {
+        let notes = manyNotes(5000)
+        // The first search reads every note once; typing goes on from there
+        _ = NoteSearch.search("b", in: notes)
+        let start = Date()
+        var found = 0
+        for query in ["ba", "ban", "bank", "bank s", "bank senor", "zurich resume", "#work garden", "nothinglikethis"] {
+            found += NoteSearch.search(query, in: notes).count
+        }
+        let perKey = Date().timeIntervalSince(start) / 8
+        print("SEARCHTIME \(Int(perKey * 1000)) ms per keystroke, \(found) results")
+        XCTAssertEqual(NoteSearch.search("bank senor", in: notes).count, 10)
+        XCTAssertEqual(NoteSearch.search("bank senor", in: notes).first?.snippet, "call the bank about the Señor account")
+        // About 0.09 s in a debug build on the Mac this was written on; 1.9 s before the notes were folded once
+        XCTAssertLessThan(perKey, 0.4, "a keystroke must not wait on the search")
+    }
 }
