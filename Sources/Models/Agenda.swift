@@ -470,22 +470,31 @@ public enum AgendaExtractor {
         "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
     private static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
 
-    private static let isoRegex = try! NSRegularExpression(pattern: "\\b(\\d{4})-(\\d{2})-(\\d{2})\\b")
+    /// A year written after a day and month: "oct 28 2027", "28 October, 2027"
+    private static let yearPattern = "(?:,?\\s+((?:19|20)\\d{2})\\b)?"
+    /// Web addresses and file names. A day in one of them ("report-2026-10-28.pdf", ".../friday-notes")
+    /// names the address or the file, not a plan.
+    private static let addressRegex = try! NSRegularExpression(
+        pattern: "\\b(?:https?://|www\\.)\\S+|\\b[\\w-]+(?:\\.[\\w-]+)*\\.(?:md|txt|pdf|docx?|xlsx?|pptx?|csv|json|png|jpe?g|gif|heic|zip|html?)\\b",
+        options: .caseInsensitive)
+    private static let isoRegex = try! NSRegularExpression(pattern: "(?<![\\w/.-])(\\d{4})-(\\d{2})-(\\d{2})(?![\\w/-]|\\.\\w)")
     private static let monthDayRegex = try! NSRegularExpression(
-        pattern: "\\b" + monthPattern + "\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b", options: .caseInsensitive)
+        pattern: "\\b" + monthPattern + "\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b" + yearPattern, options: .caseInsensitive)
     private static let dayMonthRegex = try! NSRegularExpression(
-        pattern: "\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?" + monthPattern + "\\b", options: .caseInsensitive)
+        pattern: "\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?" + monthPattern + "\\b" + yearPattern, options: .caseInsensitive)
     private static let relativeRegex = try! NSRegularExpression(
         pattern: "\\b(today|tonight|tomorrow)\\b", options: .caseInsensitive)
     private static let weekdayRegex = try! NSRegularExpression(
-        pattern: "\\b(next\\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\b", options: .caseInsensitive)
+        pattern: "(?<!\\blast\\s)(?<!\\bpast\\s)(?<!\\bprevious\\s)\\b(next\\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\\b",
+        options: .caseInsensitive)
 
     private static let dayOfMonthRegex = try! NSRegularExpression(
         pattern: "\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+of\\s+(?:the\\s+)?(next|this)\\s+month\\b", options: .caseInsensitive)
     private static let endOfMonthRegex = try! NSRegularExpression(
         pattern: "\\bend\\s+of\\s+(?:the\\s+)?(next\\s+|this\\s+)?month\\b", options: .caseInsensitive)
     private static let theOrdinalRegex = try! NSRegularExpression(
-        pattern: "\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b", options: .caseInsensitive)
+        pattern: "\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b(?!\\s+(?!(?:at|in|by|for|with|to|and|or|before|after|morning|afternoon|evening|night|if|when|so|but)\\b)[a-z])",
+        options: .caseInsensitive)
     private static let dayAfterTomorrowRegex = try! NSRegularExpression(
         pattern: "\\bday\\s+after\\s+tomorrow\\b", options: .caseInsensitive)
     private static let dayAfterRegex = try! NSRegularExpression(
@@ -503,10 +512,18 @@ public enum AgendaExtractor {
     /// "friday") rather than a fixed date ("2026-10-28", "oct 28").
     static func parseDay(in line: String, reference: Date, previous: Date? = nil, calendar: Calendar) -> (date: Date, isRelative: Bool)? {
         guard mayMentionADay(line) else { return nil }
+        var line = line
+        if line.contains(".") {
+            line = addressRegex.stringByReplacingMatches(in: line, range: NSRange(line.startIndex..., in: line), withTemplate: " ")
+        }
         let ns = line as NSString
         let range = NSRange(location: 0, length: ns.length)
         func group(_ match: NSTextCheckingResult, _ index: Int) -> String {
             ns.substring(with: match.range(at: index)).lowercased()
+        }
+
+        func year(_ match: NSTextCheckingResult, _ index: Int) -> Int? {
+            match.range(at: index).location == NSNotFound ? nil : Int(group(match, index))
         }
 
         if let m = isoRegex.firstMatch(in: line, range: range) {
@@ -515,13 +532,13 @@ public enum AgendaExtractor {
         }
 
         if let m = monthDayRegex.firstMatch(in: line, range: range) {
-            if let date = resolveMonthDay(month: group(m, 1), day: Int(group(m, 2)), reference: reference, calendar: calendar) {
+            if let date = resolveMonthDay(month: group(m, 1), day: Int(group(m, 2)), year: year(m, 3), reference: reference, calendar: calendar) {
                 return (date, false)
             }
         }
 
         if let m = dayMonthRegex.firstMatch(in: line, range: range) {
-            if let date = resolveMonthDay(month: group(m, 2), day: Int(group(m, 1)), reference: reference, calendar: calendar) {
+            if let date = resolveMonthDay(month: group(m, 2), day: Int(group(m, 1)), year: year(m, 3), reference: reference, calendar: calendar) {
                 return (date, false)
             }
         }
@@ -634,12 +651,14 @@ public enum AgendaExtractor {
         date.map { ($0, true) }
     }
 
-    private static func resolveMonthDay(month: String, day: Int?, reference: Date, calendar: Calendar) -> Date? {
+    private static func resolveMonthDay(month: String, day: Int?, year written: Int? = nil, reference: Date, calendar: Calendar) -> Date? {
         guard let day, (1...31).contains(day),
               let monthIndex = months.firstIndex(of: String(month.prefix(3))) else { return nil }
-        let year = calendar.component(.year, from: reference)
+        let year = written ?? calendar.component(.year, from: reference)
         guard let date = calendar.date(from: DateComponents(year: year, month: monthIndex + 1, day: day)),
               calendar.component(.day, from: date) == day else { return nil }
+        // A year that is written is the year
+        if written != nil { return date }
         // A date more than six months before the note was written most likely means next year
         if let cutoff = calendar.date(byAdding: .month, value: -6, to: reference), date < cutoff {
             return calendar.date(byAdding: .year, value: 1, to: date)
