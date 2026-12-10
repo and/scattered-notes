@@ -194,8 +194,14 @@ public enum AgendaExtractor {
         if let words = repeatText(in: line), let rule = Recurrence.find(in: words) { return rule }
         let text = displayText(for: line)
         guard checklistState(of: line) == false || (checklistState(of: line) == nil && isPlannedAction(text)) else { return nil }
+        // "cancel monthly subscription" is done once: the verb ends the thing that repeats
+        if let verb = text.split(whereSeparator: { !$0.isLetter }).first, endingVerbs.contains(verb.lowercased()) { return nil }
         return Recurrence.find(in: text)
     }
+
+    /// Verbs that act once on something that repeats, so the words "monthly" or "every week" after them
+    /// describe that thing and are not how often the to-do comes back
+    private static let endingVerbs: Set<String> = ["cancel", "stop", "end", "delete", "remove", "unsubscribe", "pause", "quit"]
 
     /// The days already ticked for each repeating to-do: ticked lines that carry a `🔁` marker and a `📅`
     /// day, by the words of the line

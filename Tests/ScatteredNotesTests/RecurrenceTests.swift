@@ -137,6 +137,20 @@ final class RecurrenceTests: XCTestCase {
             in: ticked, previous: ticked, previousUpdatedAt: day(2026, 11, 20), now: day(2026, 11, 21), calendar: cal), ticked)
     }
 
+    func testAToDoThatEndsSomethingRepeatingIsDoneOnce() {
+        for line in ["- [ ] cancel monthly subscription", "- [ ] Stop the weekly delivery", "unsubscribe from daily emails"] {
+            XCTAssertEqual(AgendaExtractor.resolvingDates(in: line, previous: nil, previousUpdatedAt: nil, now: day(2026, 11, 18), calendar: cal),
+                           line, "no repeat marker on: \(line)")
+            XCTAssertNil(AgendaExtractor.items(from: Note(title: "T", content: line), calendar: cal, now: day(2026, 11, 18)).first?.recurrence)
+        }
+        // A rule the person wrote as a marker still counts, whatever the verb
+        let marked = "- [ ] cancel monthly subscription 🔁 every month 📅 2026-11-18"
+        XCTAssertEqual(AgendaExtractor.resolvingDates(in: marked, previous: nil, previousUpdatedAt: nil, now: day(2026, 11, 18), calendar: cal), marked)
+        // Other verbs repeat as before
+        XCTAssertEqual(AgendaExtractor.resolvingDates(in: "- [ ] pay monthly rent", previous: nil, previousUpdatedAt: nil, now: day(2026, 11, 18), calendar: cal),
+                       "- [ ] pay monthly rent 🔁 every month 📅 2026-11-18")
+    }
+
     func testWeekdayWordsAreNotReadAsADate() {
         // 2026-11-18 is a Wednesday; "every monday" starts on the next Monday, not "monday" as a one-off date
         let saved = AgendaExtractor.resolvingDates(
