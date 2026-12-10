@@ -42,6 +42,22 @@ public final class AppSettings: ObservableObject {
             defaults.set(editorFontSize, forKey: storageKeyDefaultEditorFontSize)
         }
     }
+
+    /// The text sizes a note can be shown in, in points
+    public static let editorFontSizes: ClosedRange<Double> = 10...32
+    public static let defaultEditorFontSize = 14.0
+
+    public func makeTextBigger() {
+        editorFontSize = min(Self.editorFontSizes.upperBound, editorFontSize + 1)
+    }
+
+    public func makeTextSmaller() {
+        editorFontSize = max(Self.editorFontSizes.lowerBound, editorFontSize - 1)
+    }
+
+    public func resetTextSize() {
+        editorFontSize = Self.defaultEditorFontSize
+    }
     
     /// Whether Quick Note saves as you type, instead of only when Save is pressed
     @Published public var quickNoteAutoSave: Bool {

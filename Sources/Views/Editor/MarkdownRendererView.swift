@@ -2,6 +2,9 @@ import SwiftUI
 
 public struct MarkdownRendererView: View {
     @Binding var content: String
+    /// Follows the text size chosen for notes (View ▸ Make Text Bigger); 14 pt is the size this view was drawn for
+    @ObservedObject private var settings = AppSettings.shared
+    private func size(_ base: CGFloat) -> CGFloat { base * CGFloat(settings.editorFontSize) / 14 }
     var onToggleChecklist: ((Int) -> Void)?
     /// The notes folder, which picture links are read from (see `Attachments`)
     var attachmentRoot: URL?
@@ -43,15 +46,15 @@ public struct MarkdownRendererView: View {
                 .help("Click to open \(url.lastPathComponent)")
         } else if trimmed.hasPrefix("# ") {
             Text(trimmed.dropFirst(2))
-                .font(.system(size: 24, weight: .bold))
+                .font(.system(size: size(24), weight: .bold))
                 .padding(.top, 8)
         } else if trimmed.hasPrefix("## ") {
             Text(trimmed.dropFirst(3))
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: size(20), weight: .bold))
                 .padding(.top, 6)
         } else if trimmed.hasPrefix("### ") {
             Text(trimmed.dropFirst(4))
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: size(16), weight: .semibold))
                 .padding(.top, 4)
         } else if isChecklist(trimmed) {
             renderChecklistLine(line, lineIndex: lineIndex)
@@ -68,19 +71,19 @@ public struct MarkdownRendererView: View {
         } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
             HStack(alignment: .top, spacing: 6) {
                 Text("•")
-                    .font(.body)
+                    .font(.system(size: size(13)))
                     .foregroundColor(.wcagBlue)
                 Text(trimmed.dropFirst(2))
-                    .font(.body)
+                    .font(.system(size: size(13)))
             }
         } else if trimmed.hasPrefix("```") {
             Text(trimmed)
-                .font(.system(.caption, design: .monospaced))
+                .font(.system(size: size(10), design: .monospaced))
                 .foregroundColor(.wcagSecondaryText)
         } else if !trimmed.isEmpty {
             // Standard line with inline markdown formatting support
             Text(parseInlineMarkdown(trimmed))
-                .font(.system(size: 14))
+                .font(.system(size: size(14)))
                 .lineSpacing(4)
         } else {
             Spacer().frame(height: 6)
@@ -106,12 +109,12 @@ public struct MarkdownRendererView: View {
             }) {
                 Image(systemName: isChecked ? "checkmark.square.fill" : "square")
                     .foregroundColor(isChecked ? .wcagBlue : .wcagSecondaryText)
-                    .font(.system(size: 15))
+                    .font(.system(size: size(15)))
             }
             .buttonStyle(.plain)
             
             Text(parseInlineMarkdown(taskText))
-                .font(.system(size: 14))
+                .font(.system(size: size(14)))
                 .strikethrough(isChecked, color: .wcagSecondaryText)
                 .foregroundColor(isChecked ? .wcagSecondaryText : .primary)
         }

@@ -50,6 +50,19 @@ struct ScatteredNotesApp: App {
                 Button("Reload from Disk") { storageManager.reloadFromDisk() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
+            // The size of the text of a note, in the editor and the preview
+            CommandGroup(after: .sidebar) {
+                Divider()
+                Button("Make Text Bigger") { settings.makeTextBigger() }
+                    .keyboardShortcut("+", modifiers: [.command])
+                    .disabled(settings.editorFontSize >= AppSettings.editorFontSizes.upperBound)
+                Button("Make Text Smaller") { settings.makeTextSmaller() }
+                    .keyboardShortcut("-", modifiers: [.command])
+                    .disabled(settings.editorFontSize <= AppSettings.editorFontSizes.lowerBound)
+                Button("Actual Size") { settings.resetTextSize() }
+                    .keyboardShortcut("0", modifiers: [.command])
+                    .disabled(settings.editorFontSize == AppSettings.defaultEditorFontSize)
+            }
             CommandMenu("Insert") {
                 Button(DateInsert.Kind.date.title) { DateInsert.insert(.date) }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
