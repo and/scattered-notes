@@ -13,8 +13,13 @@ object AppFolder {
     const val PREFS = "settings"
     const val KEY_TREE = "notesFolderTree"
 
-    /** The folder, and the name to show for it (null for the app's own folder) */
-    fun open(context: Context): Pair<NoteFolder, String?> {
+    /**
+     * The folder, the name to show for it (null for the app's own folder), and where writes to it are kept
+     * until they have ended (null for the app's own folder, which is written in one step)
+     */
+    data class Opened(val folder: NoteFolder, val name: String?, val journal: WriteJournal?)
+
+    fun open(context: Context): Opened {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val tree = prefs.getString(KEY_TREE, null)?.let(Uri::parse)?.takeIf { uri ->
@@ -23,9 +28,11 @@ object AppFolder {
         }
         return if (tree != null) {
             val name = Uri.decode(tree.lastPathSegment ?: "").substringAfterLast(':').substringAfterLast('/')
-            TreeFolder.root(app.contentResolver, tree) to name
+            // One journal per picked folder, so a write left over for one is never finished in another
+            val journal = WriteJournal(File(app.filesDir, "pending-writes/" + WriteJournal.digest(tree.toString()).take(16)))
+            Opened(TreeFolder.root(app.contentResolver, tree), name, journal)
         } else {
-            LocalFolder(File(app.filesDir, "ScatteredNotes")) to null
+            Opened(LocalFolder(File(app.filesDir, "ScatteredNotes")), null, null)
         }
     }
 }

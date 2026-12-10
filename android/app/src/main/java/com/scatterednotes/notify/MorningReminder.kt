@@ -97,7 +97,7 @@ object MorningReminder {
     /** Reads the notes and posts today's summary; runs off the main thread */
     fun post(context: Context, today: LocalDate = LocalDate.now()) {
         if (!canNotify(context)) return
-        val store = NoteStore(AppFolder.open(context).first)
+        val store = NoteStore(AppFolder.open(context).folder)
         store.loadAll()
         val summary = MorningSummary.make(store.agendaItems(), today) ?: return
 

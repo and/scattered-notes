@@ -10,7 +10,6 @@ import com.scatterednotes.core.Note
 import com.scatterednotes.core.NoteFormat
 import com.scatterednotes.core.ProjectArea
 import java.io.IOException
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -24,10 +23,18 @@ import java.util.UUID
  *
  * Data safety rules: a moved note's new file is written before the old one is removed; loading never writes a
  * note file; files that cannot be read are left alone; a file changed elsewhere since it was read is read again
- * before anything is written to it (see [newerOnDisk]); a folder that cannot be reached is an error, never an
+ * before anything is written to it (see [newerOnDisk]); a write to a folder that cannot replace a file in one
+ * step is kept in [journal] until it has ended, and finished on the next read if it was cut off (see [recover]); a folder that cannot be reached is an error, never an
  * empty list of notes.
  */
-class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.systemDefault()) {
+class NoteStore(
+    private val root: NoteFolder,
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    journal: WriteJournal? = null,
+) {
+    /** Not needed where a write already leaves either the old file or the new one */
+    private val journal: WriteJournal? = journal.takeIf { !root.writesAtomically }
+
     var notes: List<Note> = emptyList()
         private set
     var projects: List<ProjectArea> = emptyList()
@@ -40,8 +47,7 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
      */
     private data class CachedFile(val modified: Instant?, val size: Long, val note: Note, val digest: String)
 
-    private fun digest(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun digest(text: String): String = WriteJournal.digest(text)
     private val fileCache = mutableMapOf<String, CachedFile>()
 
     /** Agenda items per note, valid while the note's text, creation time and stamps are unchanged. */
@@ -66,6 +72,7 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
      */
     @Throws(IOException::class)
     fun loadAll() {
+        recover()
         val inbox = folder(listOf("Inbox"), create = false)
         val projectsDir = folder(listOf("Projects"), create = false)
         val areasDir = folder(listOf("Areas"), create = false)
@@ -92,6 +99,56 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
 
         notes = sorted(unique)
         moveAreaNotesToInbox()
+    }
+
+    /**
+     * Finishes the writes that were cut off: the app was stopped while a file was being filled, or the folder
+     * could not be written at the time. The kept text is written when the file is as it was before the write,
+     * or is empty or the start of the text, which is what a cut-off write leaves. A file that holds something
+     * else was changed elsewhere since; it is left alone and the kept text becomes a note beside it, named
+     * "<title> (conflicting copy)". Throws [IOException] when the folder cannot be reached; the writes stay kept.
+     */
+    @Throws(IOException::class)
+    private fun recover() {
+        val journal = journal ?: return
+        for (entry in journal.entries()) {
+            val parts = entry.path.split('/')
+            val name = parts.last()
+            val dir = folder(parts.dropLast(1), create = true) ?: continue
+            val exists = dir.file(name) != null
+            // A file that is there but cannot be read now is tried again on the next read
+            val current = if (exists) dir.read(name) ?: continue else null
+            when {
+                current == entry.text -> {}
+                current == null || entry.text.startsWith(current) || digest(current) == entry.baseDigest -> {
+                    dir.write(name, entry.text)
+                    // It is this app's own text, so it must not look like a change from elsewhere afterwards
+                    dir.file(name)?.let { file ->
+                        val known = fileCache[entry.path]?.note?.id
+                        fileCache[entry.path] = CachedFile(
+                            file.modified, file.size, NoteFormat.parse(entry.text, entry.path, file.modified, knownId = known), digest(entry.text),
+                        )
+                    }
+                }
+                else -> {
+                    val kept = NoteFormat.parse(entry.text)
+                    // A write of a new note whose name was taken meanwhile is simply that note, under another name
+                    val title = if (entry.baseDigest == null) kept.title else kept.displayTitle + " (conflicting copy)"
+                    val category = when (parts.first()) {
+                        "Projects" -> CategoryType.PROJECT
+                        else -> CategoryType.INBOX
+                    }
+                    val copy = kept.copy(
+                        id = if (entry.baseDigest == null) kept.id else UUID.randomUUID(), title = title, filePath = null,
+                        categoryType = category, targetName = if (category == CategoryType.PROJECT) parts.getOrNull(1) else null,
+                    )
+                    val into = folder(directory(copy.categoryType, copy.targetName), create = true) ?: continue
+                    val copyName = uniqueFileName(copy, into) ?: continue
+                    into.write(copyName, NoteFormat.serialize(copy))
+                }
+            }
+            journal.done(entry.path)
+        }
     }
 
     /** Moves each note still in an area to the Inbox, tagged with the area's name; see the class comment. */
@@ -143,6 +200,8 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
      */
     @Throws(IOException::class)
     fun newerOnDisk(id: UUID): Note? {
+        // A file cut short by this app's own unfinished write is not a newer version: finish the write first
+        recover()
         val note = notes.firstOrNull { it.id == id } ?: return null
         val path = note.filePath ?: return null
         val cached = fileCache[path] ?: return null
@@ -223,7 +282,12 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
         }
 
         val text = NoteFormat.serialize(updated)
+        val path = (destination + fileName).joinToString("/")
+        // Kept until the write has ended. When the write fails the text stays kept, and is written the next
+        // time the folder is read
+        journal?.begin(path, text, if (stale == null) fileCache[path]?.digest else null)
         dir.write(fileName, text)
+        journal?.done(path)
         // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
         updated.filePath?.let { path ->
             val entry = try { dir.file(fileName) } catch (_: IOException) { null }
@@ -249,6 +313,8 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
         } catch (_: IOException) {
             return false
         }
+        // A write of it that never ended must not bring the note back
+        note.filePath?.let { journal?.done(it) }
         notes = notes.filter { it.id != note.id }
         agendaCache.remove(note.id)
         return true

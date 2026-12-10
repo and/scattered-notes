@@ -81,9 +81,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun pickedTree(): Uri? = prefs.getString(KEY_TREE, null)?.let(Uri::parse)
 
     private fun openFolder() {
-        val (root, name) = AppFolder.open(getApplication())
+        val (root, name, journal) = AppFolder.open(getApplication())
         _folderName.value = name
-        store = NoteStore(root)
+        store = NoteStore(root, journal = journal)
         reload()
     }
 
