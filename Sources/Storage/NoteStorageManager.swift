@@ -38,6 +38,15 @@ public final class NoteStorageManager: ObservableObject {
     }
     private var fileCache: [String: CachedFile] = [:]
 
+    /// How many notes are not shown yet because iCloud keeps them only in the cloud (a Mac short of
+    /// space removes the local copies). Reading such a file waits for its download, about a second
+    /// each and one at a time, so `loadAll()` asks iCloud for all of them at once instead and shows
+    /// each note when it has arrived.
+    @Published public private(set) var notesWaitingForICloud = 0
+    /// The files the last `loadAll()` left unread because they are only in iCloud
+    private var filesOnlyInICloud: [URL] = []
+    private var iCloudWait: Task<Void, Never>?
+
     /// Agenda items per note, valid while the note's text and update time are unchanged, because the
     /// update time decides what relative words without a `📅` marker resolve to
     private struct CachedAgenda {
@@ -160,7 +169,7 @@ public final class NoteStorageManager: ObservableObject {
             let files = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
             guard files.contains(where: { $0.pathExtension.lowercased() == "md" }) else { return nil }
             var icon: String?
-            if let data = try? Data(contentsOf: dir.appendingPathComponent(".metadata.json")),
+            if let data = localData(at: dir.appendingPathComponent(".metadata.json")),
                let dict = try? JSONDecoder().decode([String: String].self, from: data) {
                 icon = dict["icon"]
             }
@@ -196,6 +205,12 @@ public final class NoteStorageManager: ObservableObject {
         }
         setupDirectories()
         let fileManager = FileManager.default
+        filesOnlyInICloud = []
+        defer {
+            let waiting = filesOnlyInICloud.filter { $0.pathExtension.lowercased() == "md" }.count
+            if waiting != notesWaitingForICloud { notesWaitingForICloud = waiting }
+            waitForICloudDownloads()
+        }
         
         // 1. Discover Projects
         var discoveredProjects: [ProjectArea] = []
@@ -204,7 +219,7 @@ public final class NoteStorageManager: ObservableObject {
                 var isDir: ObjCBool = false
                 if fileManager.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
                     var customIcon: String? = nil
-                    if let data = try? Data(contentsOf: dir.appendingPathComponent(".metadata.json")),
+                    if let data = localData(at: dir.appendingPathComponent(".metadata.json")),
                        let dict = try? JSONDecoder().decode([String: String].self, from: data) {
                         customIcon = dict["icon"]
                     }
@@ -278,7 +293,7 @@ public final class NoteStorageManager: ObservableObject {
     
     private func loadNotesInDirectory(_ directory: URL, defaultCategory: CategoryType, targetName: String?) -> [Note] {
         let fileManager = FileManager.default
-        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]) else {
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey], options: [.skipsHiddenFiles]) else {
             return []
         }
         
@@ -297,12 +312,20 @@ public final class NoteStorageManager: ObservableObject {
     }
 
     /// The parsed note at `file`, read from disk only when the file changed since it was last parsed.
+    /// A note that is only in iCloud and was never read is left out until it has downloaded.
     private func cachedOrParsedNote(at file: URL) -> Note? {
-        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey])
         let modified = values?.contentModificationDate ?? .distantPast
         let size = values?.fileSize ?? -1
         if let cached = fileCache[file.path], cached.modified == modified, cached.size == size {
             return cached.note
+        }
+        // A note read before that changed on another device is still read now, though the read waits
+        // for its download: the editor must never save over a version it has not seen
+        if values?.ubiquitousItemDownloadingStatus == .notDownloaded, fileCache[file.path] == nil {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+            filesOnlyInICloud.append(file)
+            return nil
         }
         guard let content = try? String(contentsOf: file, encoding: .utf8) else {
             fileCache[file.path] = nil
@@ -311,6 +334,41 @@ public final class NoteStorageManager: ObservableObject {
         let note = Note.parse(from: content, fileURL: file)
         fileCache[file.path] = CachedFile(modified: modified, size: size, note: note)
         return note
+    }
+    
+    private static func isOnlyInICloud(_ file: URL) -> Bool {
+        // A new URL, because a URL keeps the values it was first asked for
+        let values = try? URL(fileURLWithPath: file.path).resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
+        return values?.ubiquitousItemDownloadingStatus == .notDownloaded
+    }
+
+    /// The contents of a small file beside the notes, or nil while it is only in iCloud
+    private func localData(at file: URL) -> Data? {
+        if Self.isOnlyInICloud(file) {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: file)
+            filesOnlyInICloud.append(file)
+            return nil
+        }
+        return try? Data(contentsOf: file)
+    }
+
+    /// Checks each second whether a file that was only in iCloud has arrived, and reloads when one
+    /// has. The folder watchers usually report it first; this makes sure the notes appear without them.
+    private func waitForICloudDownloads() {
+        guard iCloudWait == nil, !filesOnlyInICloud.isEmpty else { return }
+        iCloudWait = Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled else { return }
+                if self.filesOnlyInICloud.isEmpty {
+                    self.iCloudWait = nil
+                    return
+                }
+                if self.filesOnlyInICloud.contains(where: { !Self.isOnlyInICloud($0) }) {
+                    self.reloadFromDisk()
+                }
+            }
+        }
     }
     
     // MARK: - CRUD Operations

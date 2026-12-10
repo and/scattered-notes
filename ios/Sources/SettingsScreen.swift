@@ -88,7 +88,7 @@ struct SettingsScreen: View {
                     LabeledContent("First load", value: "\(Int(stats.firstLoadMilliseconds)) ms")
                     LabeledContent("Loads since launch", value: "\(stats.loadCount), last \(Int(stats.lastLoadMilliseconds)) ms")
                     LabeledContent("Dashboard items", value: "\(Int(stats.agendaMilliseconds)) ms")
-                    LabeledContent("Waiting for iCloud", value: "\(ICloudFolder.placeholderCount(in: storage.rootURL)) notes")
+                    LabeledContent("Waiting for iCloud", value: "\(ICloudFolder.placeholderCount(in: storage.rootURL) + storage.notesWaitingForICloud) notes")
                 } header: {
                     Text("Diagnostics")
                 } footer: {

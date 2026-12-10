@@ -55,8 +55,14 @@ public final class DateChangeLog {
     public func reload() {
         var seen = Set<UUID>()
         var all: [DateChange] = []
-        let files = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        let files = (try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.ubiquitousItemDownloadingStatusKey])) ?? []
         for file in files where Self.isLogFile(file.lastPathComponent) {
+            // Reading a file that is only in iCloud waits for its download, and this runs on the main
+            // thread with every reload. Ask for it and read it at a later reload instead.
+            if (try? file.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus == .notDownloaded {
+                try? fileManager.startDownloadingUbiquitousItem(at: file)
+                continue
+            }
             guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
             for line in text.split(separator: "\n") {
                 // A line cut short by a crash or a half-finished sync fails to decode and is skipped

@@ -249,6 +249,20 @@ public struct SidebarView: View {
             focusRequest = nil
         }
         .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+            if storageManager.notesWaitingForICloud > 0 {
+                let count = storageManager.notesWaitingForICloud
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(count == 1 ? "Getting 1 note from iCloud…" : "Getting \(count) notes from iCloud…")
+                        .font(.caption)
+                        .foregroundColor(.wcagSecondaryText)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .help("These notes are kept only in iCloud. Each one appears when it has downloaded.")
+            }
             HStack {
                 SettingsLink {
                     Image(systemName: "gearshape")
@@ -266,6 +280,7 @@ public struct SidebarView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+            }
             // A bar of its own, so the folders and notes scroll under it instead of showing through the gear and version
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
