@@ -55,6 +55,8 @@ public sealed record Note
             foreach (var line in LineText.Split(Content))
             {
                 var trimmed = LineText.TrimWhitespace(AgendaExtractor.WithoutMarkers(line.Text));
+                // A picture shows as a picture sign rather than its link
+                trimmed = Attachments.WithPictureSigns(trimmed);
                 // Skip a heading that repeats the title
                 if (trimmed.StartsWith('#') && trimmed.Contains(title, StringComparison.Ordinal)) continue;
                 if (trimmed.Length == 0) continue;
