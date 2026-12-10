@@ -111,7 +111,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (_folderName.value == null || folderProblem != null) return emptyList()
         val own = NoteStore(AppFolder.own(getApplication()))
         try {
-            own.loadAll()
+            // Only counted here; nothing in the app's own folder is touched
+            own.loadAll(moveAreaNotes = false)
         } catch (_: Exception) {
             return emptyList()
         }

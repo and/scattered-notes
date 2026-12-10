@@ -33,7 +33,16 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         data object UpToDate : State
         data class Available(val release: Release) : State
         data object Downloading : State
+        /**
+         * The update is with Android's installer, which asks the person to confirm. Android does not say
+         * when its question is left unanswered (Home pressed, or the app was not in front and the question
+         * could not be shown), so this is not a busy state: checking again starts over.
+         */
+        data object Confirming : State
         data class Failed(val message: String) : State
+
+        /** Whether a check or a download is under way, so another must not start */
+        val isBusy: Boolean get() = this == Checking || this == Downloading
     }
 
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
@@ -78,7 +87,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
 
     /** A check the user asked for also offers a release they skipped, and reports when there is none. */
     fun check(userInitiated: Boolean) {
-        if (!isAvailable || _state.value == State.Checking || _state.value == State.Downloading) return
+        if (!isAvailable || _state.value.isBusy) return
         _state.value = State.Checking
         scope.launch {
             _state.value = try {
@@ -116,6 +125,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
                     commit(apk)
                     apk.delete()
                 }
+                // A result that came already (a failure, for one) is not written over
+                if (_state.value == State.Downloading) _state.value = State.Confirming
             } catch (e: Exception) {
                 _state.value = State.Failed("The update couldn't be downloaded. Try again later.")
             }
@@ -129,8 +140,14 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
             InstallStatus.Step.IGNORE -> {}
             InstallStatus.Step.ASK_USER -> {
                 @Suppress("DEPRECATION")
-                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-                context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                try {
+                    context.startActivity(confirm!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {
+                    // No question to show, or Android refused to show it: say so instead of waiting for ever
+                    abandon()
+                    _state.value = State.Failed("Android couldn't ask to install the update. Tap Check for Updates to try again.")
+                }
             }
             // On success Android replaces and restarts the app, so this is only reached when it wasn't installed
             InstallStatus.Step.DONE -> {
@@ -144,6 +161,14 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
                 )
             }
         }
+    }
+
+    /** Gives up the install handed to Android, if one is still waiting, so sessions do not pile up */
+    private fun abandon() {
+        val session = pendingSession ?: return
+        // Cleared first: Android's word that the session ended is then not taken for a result
+        pendingSession = null
+        runCatching { context.packageManager.packageInstaller.abandonSession(session) }
     }
 
     private fun fetchLatest(): Release? {
@@ -172,6 +197,8 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
     }
 
     private fun commit(apk: File) {
+        // An earlier try whose question was never answered
+        abandon()
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)

@@ -23,7 +23,8 @@ import java.util.UUID
  * the Inbox tagged with the area's name. The Mac app removes the emptied area folders.
  *
  * Data safety rules: a moved note's new file is written before the old one is removed; loading never writes a
- * note file; files that cannot be read are left alone; a file changed elsewhere since it was read is read again
+ * note file, but for moving notes out of areas, and not even that when the folder is only read in the
+ * background (`loadAll(moveAreaNotes = false)`); files that cannot be read are left alone; a file changed elsewhere since it was read is read again
  * before anything is written to it (see [newerOnDisk]); a write to a folder that cannot replace a file in one
  * step is kept in [journal] until it has ended, and finished on the next read if it was cut off (see [recover]); a folder that cannot be reached is an error, never an
  * empty list of notes.
@@ -75,7 +76,7 @@ class NoteStore(
      * removed; [notes] then stay as they were. Folders are only made when a note is saved into them.
      */
     @Throws(IOException::class)
-    fun loadAll() {
+    fun loadAll(moveAreaNotes: Boolean = true) {
         recover()
         val inbox = folder(listOf("Inbox"), create = false)
         val projectsDir = folder(listOf("Projects"), create = false)
@@ -102,7 +103,7 @@ class NoteStore(
         agendaCache.keys.retainAll(unique.map { it.id }.toSet())
 
         notes = sorted(unique)
-        moveAreaNotesToInbox()
+        if (moveAreaNotes) moveAreaNotesToInbox()
     }
 
     /**

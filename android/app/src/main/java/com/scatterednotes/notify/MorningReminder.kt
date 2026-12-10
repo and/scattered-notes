@@ -98,7 +98,8 @@ object MorningReminder {
     fun post(context: Context, today: LocalDate = LocalDate.now()) {
         if (!canNotify(context)) return
         val store = NoteStore(AppFolder.open(context).folder)
-        store.loadAll()
+        // Only reads: nothing in the notes folder changes because a notification is due, with the app not open
+        store.loadAll(moveAreaNotes = false)
         val summary = MorningSummary.make(store.agendaItems(), today) ?: return
 
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
