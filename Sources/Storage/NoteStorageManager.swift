@@ -248,7 +248,7 @@ public final class NoteStorageManager: ObservableObject {
         // A loose folder named like a project in Projects/ shows once; its notes still load
         let taken = Set(appProjects.map { $0.name.lowercased() })
         discoveredProjects += loose.filter { !taken.contains($0.name.lowercased()) }
-        self.projects = discoveredProjects.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        publish(projects: discoveredProjects)
         
         // 2. Find folders left from areas, so their notes can be moved out (see migrateAreasToTags)
         let areaDirs = (try? fileManager.contentsOfDirectory(at: areasURL, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]))?
@@ -284,7 +284,7 @@ public final class NoteStorageManager: ObservableObject {
                 looseFolders[name.lowercased()] = dir
                 if !discoveredProjects.contains(where: { $0.name.lowercased() == name.lowercased() }) {
                     discoveredProjects.append(ProjectArea(name: name, type: .project, customIcon: nil))
-                    self.projects = discoveredProjects.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                    publish(projects: discoveredProjects)
                 }
             }
             loadedNotes.append(contentsOf: found)
@@ -307,12 +307,11 @@ public final class NoteStorageManager: ObservableObject {
         peopleCache = peopleCache.filter { liveIDs.contains($0.key) }
         
         // Sort notes: pinned first, then newest updated
-        self.notes = loadedNotes.sorted {
-            if $0.isPinned != $1.isPinned {
-                return $0.isPinned && !$1.isPinned
-            }
-            return $0.updatedAt > $1.updatedAt
-        }
+        let sorted = Self.sorted(loadedNotes)
+        // Every view that shows notes is drawn again when `notes` is set, and the Dashboard's items and
+        // the link indexes are made again. Most reloads find nothing new (the folder events of the app's
+        // own save, a sync service touching a file), so then nothing is set.
+        if sorted != notes { notes = sorted }
         if FileManager.default.fileExists(atPath: areasURL.path) || notes.contains(where: { $0.categoryType == .area }) {
             migrateAreasToTags()
         }
@@ -675,18 +674,24 @@ public final class NoteStorageManager: ObservableObject {
         do {
             try coordinate(writingTo: fileURL) { try markdown.write(to: $0, atomically: true, encoding: .utf8) }
             // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
-            remember(fileAt: fileURL, holding: markdown)
+            // The times as the file holds them (whole milliseconds), so reading the file back gives this same note
+            if let written = remember(fileAt: fileURL, holding: markdown) {
+                updatedNote.updatedAt = written.updatedAt
+                updatedNote.createdAt = written.createdAt
+            }
             if let staleURL, staleURL.path != fileURL.path {
                 try? coordinate(writingTo: staleURL, options: .forDeleting) { try fileManager.removeItem(at: $0) }
             }
             
             // Update in-memory state
-            if let idx = notes.firstIndex(where: { $0.id == updatedNote.id }) {
-                notes[idx] = updatedNote
+            // Set once: each change to `notes` draws every view that shows notes again
+            var all = notes
+            if let idx = all.firstIndex(where: { $0.id == updatedNote.id }) {
+                all[idx] = updatedNote
             } else {
-                notes.insert(updatedNote, at: 0)
+                all.insert(updatedNote, at: 0)
             }
-            sortNotes()
+            notes = Self.sorted(all)
             notesFailingToSave.remove(updatedNote.id)
             if saveFailure?.noteID == updatedNote.id, saveFailure?.keptAt == nil { saveFailure = nil }
             return .saved
@@ -1262,13 +1267,19 @@ public final class NoteStorageManager: ObservableObject {
         return String(joined.prefix(40))
     }
     
-    private func sortNotes() {
-        notes.sort {
+    /// Pinned first, then the newest
+    private static func sorted(_ notes: [Note]) -> [Note] {
+        notes.sorted {
             if $0.isPinned != $1.isPinned {
                 return $0.isPinned && !$1.isPinned
             }
             return $0.updatedAt > $1.updatedAt
         }
+    }
+
+    private func publish(projects found: [ProjectArea]) {
+        let sorted = found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if sorted != projects { projects = sorted }
     }
     
     // MARK: - File System Monitoring
@@ -1327,10 +1338,13 @@ public final class NoteStorageManager: ObservableObject {
         }
     }
 
-    private func remember(fileAt url: URL, holding markdown: String) {
+    @discardableResult
+    private func remember(fileAt url: URL, holding markdown: String) -> Note? {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        guard let modified = values?.contentModificationDate, let size = values?.fileSize else { return }
-        fileCache[url.path] = CachedFile(modified: modified, size: size, note: Note.parse(from: markdown, fileURL: url, idWhenMissing: Self.stableID(forFile: url, in: rootURL)))
+        guard let modified = values?.contentModificationDate, let size = values?.fileSize else { return nil }
+        let note = Note.parse(from: markdown, fileURL: url, idWhenMissing: Self.stableID(forFile: url, in: rootURL))
+        fileCache[url.path] = CachedFile(modified: modified, size: size, note: note)
+        return note
     }
 
     #if os(macOS)
