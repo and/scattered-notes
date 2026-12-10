@@ -221,7 +221,7 @@ struct NoteEditorScreen: View {
         updated = current
         updated.title = title
         updated.content = content
-        updated.tags = Note.tags(in: content)
+        updated.tags = current.tags(afterEditingTo: content)
         switch storage.save(note: updated) {
         case .changedElsewhere:
             if leaving, let newer = note { keepTypingAsCopy(of: newer) } else { newerVersionWaiting = true }

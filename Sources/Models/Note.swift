@@ -111,6 +111,19 @@ public struct Note: Identifiable, Hashable, Sendable {
         Mentions.names(.tag, in: content)
     }
 
+    /// The note's tags once its text is `newContent`: the `#tags` written in that text, and before them
+    /// the tags the note has only in its frontmatter, as Obsidian writes them. Those are not in the text,
+    /// so an edit of the text must not remove them.
+    public func tags(afterEditingTo newContent: String) -> [String] {
+        let inText = Set(Note.tags(in: content).map { $0.lowercased() })
+        var result = tags.filter { !inText.contains($0.lowercased()) }
+        var seen = Set(result.map { $0.lowercased() })
+        for tag in Note.tags(in: newContent) where seen.insert(tag.lowercased()).inserted {
+            result.append(tag)
+        }
+        return result
+    }
+
     public var destinationDisplay: String {
         switch categoryType {
         case .inbox:

@@ -343,6 +343,19 @@ final class AgendaTests: XCTestCase {
         XCTAssertEqual(again.serializeToMarkdown(), saved)
     }
 
+    /// The editors work out a note's tags again from its text on each save
+    func testTagsOnlyInFrontmatterSurviveAnEditOfTheText() {
+        let raw = "---\nid: 7C1F3A52-1111-4B5B-9C8E-1234567890AB\ntitle: \"Trip\"\ntags:\n  - travel\n  - plans\n---\n\nbody #plans #old"
+        var note = Note.parse(from: raw)
+        XCTAssertEqual(note.tags, ["travel", "plans", "old"])
+
+        let edited = "body #plans and a #new one"
+        note.tags = note.tags(afterEditingTo: edited)
+        note.content = edited
+        XCTAssertEqual(note.tags, ["travel", "plans", "new"], "travel is only in the frontmatter and stays; old was taken out of the text and goes")
+        XCTAssertEqual(Note.parse(from: note.serializeToMarkdown()).tags, ["travel", "plans", "new"])
+    }
+
 #if os(macOS)
     @MainActor
     func testCursorStaysInTheSameWordsWhenMarkersAreWritten() {

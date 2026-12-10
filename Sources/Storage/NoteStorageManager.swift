@@ -829,7 +829,7 @@ public final class NoteStorageManager: ObservableObject {
             }
             moved.categoryType = .inbox
             moved.targetName = nil
-            moved.tags = Note.tags(in: moved.content)
+            moved.tags = note.tags(afterEditingTo: moved.content)
             save(note: moved)
         }
 

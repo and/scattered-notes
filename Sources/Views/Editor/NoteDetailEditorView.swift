@@ -747,7 +747,7 @@ public struct NoteDetailEditorView: View {
         updated.title = editableTitle
         updated.content = editableContent
         
-        updated.tags = Note.tags(in: editableContent)
+        updated.tags = note.tags(afterEditingTo: editableContent)
         
         switch storageManager.save(note: updated) {
         case .failed(let reason):
