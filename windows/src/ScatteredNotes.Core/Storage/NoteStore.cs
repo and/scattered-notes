@@ -750,20 +750,51 @@ public sealed class NoteStore : IDisposable
         return true;
     }
 
-    public void Delete(Note note)
+    /// <summary>
+    /// Moves a deleted file or folder to the system's trash and says whether it went. null deletes for good, as
+    /// on a system without a trash. The app sets it to <see cref="Trash.ForThisSystem"/>.
+    /// </summary>
+    public Func<string, bool>? MoveToTrash { get; set; }
+
+    public enum DeleteOutcome
+    {
+        /// <summary>In the Recycle Bin or Trash, where it can be brought back.</summary>
+        Trashed,
+        /// <summary>Gone for good.</summary>
+        Deleted,
+        /// <summary>The trash would not take it. Nothing was deleted; ask before deleting for good.</summary>
+        TrashUnavailable,
+        /// <summary>Could not be deleted; <see cref="DeleteFailed"/> or <see cref="ProjectChangeFailed"/> says why.</summary>
+        Failed,
+    }
+
+    /// <summary>
+    /// Deletes a note: into the trash when there is one (see <see cref="MoveToTrash"/>), otherwise, or with
+    /// <paramref name="permanently"/>, for good.
+    /// </summary>
+    public DeleteOutcome Delete(Note note, bool permanently = false)
     {
         _version++;
+        var outcome = DeleteOutcome.Deleted;
         if (note.FilePath is { } path && File.Exists(path))
         {
             try
             {
-                AtomicFile.WithRetry(() => File.Delete(path));
+                if (!permanently && MoveToTrash is { } trash)
+                {
+                    if (!trash(path)) return DeleteOutcome.TrashUnavailable;
+                    outcome = DeleteOutcome.Trashed;
+                }
+                else
+                {
+                    AtomicFile.WithRetry(() => File.Delete(path));
+                }
                 Forget(path);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 DeleteFailed?.Invoke(this, e);
-                return;
+                return DeleteOutcome.Failed;
             }
         }
         _notes.RemoveAll(n => n.Id == note.Id);
@@ -771,6 +802,7 @@ public sealed class NoteStore : IDisposable
         _agendaCache.Remove(note.Id);
         _peopleCache.Remove(note.Id);
         Changed?.Invoke(this, EventArgs.Empty);
+        return outcome;
     }
 
     public bool Move(Note note, CategoryType category, string? targetName) =>
@@ -874,22 +906,51 @@ public sealed class NoteStore : IDisposable
     }
 
     /// <summary>Deletes a project and its notes. False when not everything could be deleted; what is left shows again.</summary>
-    public bool DeleteProject(string name)
+    public bool DeleteProject(string name) => TryDeleteProject(name) is DeleteOutcome.Trashed or DeleteOutcome.Deleted;
+
+    /// <summary>
+    /// Deletes a project and its notes: into the trash when there is one (see <see cref="MoveToTrash"/>), where
+    /// the whole folder can be brought back, otherwise, or with <paramref name="permanently"/>, for good.
+    /// </summary>
+    public DeleteOutcome TryDeleteProject(string name, bool permanently = false)
     {
+        var trash = permanently ? null : MoveToTrash;
         try
         {
+            DeleteOutcome outcome;
             if (!Directory.Exists(Path.Combine(ProjectsPath, name)) && _looseFolders.Contains(name))
-                DeleteLooseFolderNotes(Path.Combine(RootPath, name));
+                outcome = DeleteLooseFolderNotes(Path.Combine(RootPath, name), trash);
             else
-                DeleteFolder(Path.Combine(ProjectsPath, name));
-            return true;
+                outcome = DeleteFolder(Path.Combine(ProjectsPath, name), trash);
+            if (outcome != DeleteOutcome.TrashUnavailable) LoadAll();
+            return outcome;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // A file held open by another app stops the delete part way; show what is still there
             LoadAll();
             ProjectChangeFailed?.Invoke(this, e);
-            return false;
+            return DeleteOutcome.Failed;
+        }
+    }
+
+    /// <summary>
+    /// What deleting a project takes away besides its notes: the other files in its folder, such as pictures
+    /// kept there. None for a folder of notes outside Projects, where only the notes are deleted.
+    /// </summary>
+    public int OtherFilesInProject(string name)
+    {
+        var dir = Path.Combine(ProjectsPath, name);
+        if (!Directory.Exists(dir)) return 0;
+        try
+        {
+            return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                .Select(Path.GetFileName)
+                .Count(f => f is not (MetadataFileName or ".DS_Store" or "desktop.ini" or "Thumbs.db") && !f!.EndsWith(".md", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return 0;
         }
     }
 
@@ -897,12 +958,19 @@ public sealed class NoteStore : IDisposable
     /// A loose folder may hold more than notes (an Obsidian vault keeps images and attachments beside them), so
     /// only its notes are deleted, and the folder only when nothing else is left in it.
     /// </summary>
-    private void DeleteLooseFolderNotes(string dir)
+    private static DeleteOutcome DeleteLooseFolderNotes(string dir, Func<string, bool>? trash)
     {
-        foreach (var file in Directory.EnumerateFiles(dir, "*.md").Where(f => !IsHidden(f)).ToList())
-            AtomicFile.WithRetry(() => File.Delete(file));
+        var files = Directory.EnumerateFiles(dir, "*.md").Where(f => !IsHidden(f)).ToList();
+        for (var index = 0; index < files.Count; index++)
+        {
+            var file = files[index];
+            if (trash is null) AtomicFile.WithRetry(() => File.Delete(file));
+            // Nothing is gone yet when the first one is refused, so the caller can still ask
+            else if (!trash(file) && index == 0) return DeleteOutcome.TrashUnavailable;
+            else if (File.Exists(file)) throw new IOException($"\"{Path.GetFileName(file)}\" could not be moved to the {Trash.Name}.");
+        }
         if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
-        LoadAll();
+        return trash is null ? DeleteOutcome.Deleted : DeleteOutcome.Trashed;
     }
 
     private string? CreateFolder(string parent, string name, string? icon)
@@ -917,10 +985,12 @@ public sealed class NoteStore : IDisposable
         return folder;
     }
 
-    private void DeleteFolder(string dir)
+    private static DeleteOutcome DeleteFolder(string dir, Func<string, bool>? trash)
     {
-        if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
-        LoadAll();
+        if (!Directory.Exists(dir)) return DeleteOutcome.Deleted;
+        if (trash is not null) return trash(dir) ? DeleteOutcome.Trashed : DeleteOutcome.TrashUnavailable;
+        Directory.Delete(dir, recursive: true);
+        return DeleteOutcome.Deleted;
     }
 
     // MARK: Moving the notes folder
