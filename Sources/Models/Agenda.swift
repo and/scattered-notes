@@ -226,8 +226,7 @@ public enum AgendaExtractor {
     /// date words in the line, so "call the bank tomorrow" with `📅` on Friday means Friday.
     public static func settingDate(_ day: Date, onLine lineIndex: Int, in content: String, calendar: Calendar = .current) -> String {
         if LogLines.hasStamps(content) {
-            let log = LogLines.parse(content, calendar: calendar)
-            return LogLines.serialize(text: settingDatePlain(day, onLine: lineIndex, in: log.text, calendar: calendar), stamps: log.stamps, calendar: calendar)
+            return LogLines.changing(content, calendar: calendar) { settingDatePlain(day, onLine: lineIndex, in: $0, calendar: calendar) }
         }
         return settingDatePlain(day, onLine: lineIndex, in: content, calendar: calendar)
     }
@@ -264,11 +263,11 @@ public enum AgendaExtractor {
         in content: String, previous: String?, previousUpdatedAt: Date?, now: Date, calendar: Calendar = .current
     ) -> String {
         if LogLines.hasStamps(content) {
-            // The lines are matched without their time markers, which are put back unchanged afterwards
-            let log = LogLines.parse(content, calendar: calendar)
-            let resolved = resolvingDatesPlain(in: log.text, previous: previous.map { LogLines.parse($0, calendar: calendar).text },
-                                               previousUpdatedAt: previousUpdatedAt, now: now, calendar: calendar)
-            return LogLines.serialize(text: resolved, stamps: log.stamps, calendar: calendar)
+            // The lines are matched without their times, which are put back afterwards exactly as written
+            let before = previous.map { LogLines.splitting($0).text }
+            return LogLines.changing(content, calendar: calendar) {
+                resolvingDatesPlain(in: $0, previous: before, previousUpdatedAt: previousUpdatedAt, now: now, calendar: calendar)
+            }
         }
         return resolvingDatesPlain(in: content, previous: previous, previousUpdatedAt: previousUpdatedAt, now: now, calendar: calendar)
     }

@@ -138,6 +138,70 @@ public enum LogLines {
         return (lines.joined(separator: "\n"), stamps)
     }
 
+    /// The time of one line exactly as it is written, with the spaces around it: before the line's words,
+    /// or after them in the first version's form
+    enum WrittenStamp: Equatable {
+        case leading(String)
+        case trailing(String)
+    }
+
+    /// The text without its times, and each line's time exactly as written. `joining` puts them back
+    /// character for character, so a time keeps the time zone it was written in, on any device.
+    static func splitting(_ content: String) -> (text: String, stamps: [WrittenStamp?]) {
+        var lines: [String] = []
+        var stamps: [WrittenStamp?] = []
+        for line in content.components(separatedBy: "\n") {
+            let ns = line as NSString
+            let whole = NSRange(location: 0, length: ns.length)
+            if let match = leadingRegex.firstMatch(in: line, range: whole) {
+                stamps.append(.leading(ns.substring(to: match.range.upperBound)))
+                lines.append(ns.substring(from: match.range.upperBound))
+            } else if let match = markerRegex.firstMatch(in: line, range: whole) {
+                stamps.append(.trailing(ns.substring(from: match.range.location)))
+                lines.append(ns.substring(to: match.range.location))
+            } else {
+                stamps.append(nil)
+                lines.append(line)
+            }
+        }
+        return (lines.joined(separator: "\n"), stamps)
+    }
+
+    /// The reverse of `splitting`. A line past the end of `stamps` has no time.
+    static func joining(text: String, stamps: [WrittenStamp?]) -> String {
+        var out: [String] = []
+        for (index, line) in text.components(separatedBy: "\n").enumerated() {
+            switch index < stamps.count ? stamps[index] : nil {
+            case .leading(let stamp)?: out.append(stamp + line)
+            case .trailing(let stamp)?: out.append(line + stamp)
+            case nil: out.append(line)
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+
+    /// Changes the text of a log note with `change`, which sees it without its times, and puts every time
+    /// back as it was written. `change` may add one line or take one away, at or after `lineIndex`: a line
+    /// it adds gets the time `now`, as a line typed into a log does.
+    static func changing(_ content: String, around lineIndex: Int? = nil, now: Date? = nil, calendar: Calendar = .current,
+                         _ change: (String) -> String) -> String {
+        guard hasStamps(content) else { return change(content) }
+        var (text, stamps) = splitting(content)
+        let before = stamps.count
+        text = change(text)
+        let after = text.components(separatedBy: "\n").count
+        if let lineIndex, stamps.indices.contains(lineIndex) {
+            if after == before + 1 {
+                stamps.insert(now.map { .leading(format($0, calendar: calendar) + " ") }, at: lineIndex + 1)
+            } else if after == before - 1 {
+                stamps.remove(at: lineIndex)
+            }
+        }
+        // Lines added or taken away some other way cannot be matched: better no times than times on the wrong lines
+        guard stamps.count == after else { return text }
+        return joining(text: text, stamps: stamps)
+    }
+
     /// The time in a match of either marker form: groups 1 to 7 are year, month, day, hour, minute, seconds, offset
     private static func date(_ match: NSTextCheckingResult, in ns: NSString, calendar: Calendar) -> Date? {
         func part(_ group: Int) -> String? {
