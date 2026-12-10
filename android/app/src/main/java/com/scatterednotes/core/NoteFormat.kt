@@ -114,6 +114,7 @@ object NoteFormat {
     fun parse(raw: String, filePath: String? = null, fileModified: Instant? = null, knownId: UUID? = null): Note {
         var id = knownId ?: UUID.randomUUID()
         var title = ""
+        var hasTitle = false
         var category = CategoryType.INBOX
         var target: String? = null
         var created: Instant? = null
@@ -154,7 +155,11 @@ object NoteFormat {
                 }
                 when (key) {
                     "id" -> if (uuidPattern.matches(value)) id = UUID.fromString(value)
-                    "title" -> title = value
+                    "title" -> {
+                        title = value
+                        // As on the Mac: `title: ""` is a title, a bare `title:` is none
+                        hasTitle = line.length > colon + 1
+                    }
                     "type" -> CategoryType.fromRawValue(value)?.let { category = it }
                     "target" -> target = value
                     "pinned" -> pinned = value.equals("true", ignoreCase = true)
@@ -185,6 +190,10 @@ object NoteFormat {
             isPinned = pinned,
             extraFrontmatter = extra.joinToString("\n"),
         )
-        return if (note.title.isEmpty()) note.copy(title = note.displayTitle) else note
+        // A note without a title of its own, as Obsidian writes them, is named by its file, as in Obsidian
+        // and in the Mac app. Saving it then writes that name as its title, not its first line
+        val stem = if (hasTitle) "" else filePath.orEmpty().substringAfterLast('/').substringBeforeLast('.').trim()
+        val named = if (stem.isNotEmpty()) note.copy(title = stem) else note
+        return if (named.title.isEmpty()) named.copy(title = named.displayTitle) else named
     }
 }
