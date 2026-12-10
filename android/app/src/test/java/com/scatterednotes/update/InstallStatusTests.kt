@@ -3,6 +3,8 @@ package com.scatterednotes.update
 import android.content.pm.PackageInstaller
 import com.scatterednotes.update.InstallStatus.Step
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class InstallStatusTests {
@@ -21,5 +23,16 @@ class InstallStatusTests {
         assertEquals(Step.DONE, InstallStatus.step(PackageInstaller.STATUS_FAILURE_ABORTED, 7, 7))
         assertEquals(Step.FAILED, InstallStatus.step(PackageInstaller.STATUS_FAILURE_STORAGE, 7, 7))
         assertEquals(Step.FAILED, InstallStatus.step(PackageInstaller.STATUS_FAILURE, 7, 7))
+    }
+
+    @Test
+    fun waitingForAndroidsQuestionDoesNotBlockAnotherCheck() {
+        assertTrue(Updater.State.Checking.isBusy)
+        assertTrue(Updater.State.Downloading.isBusy)
+        // Android does not say when its question is left unanswered; checking again must stay possible
+        assertFalse(Updater.State.Confirming.isBusy)
+        assertFalse(Updater.State.Idle.isBusy)
+        assertFalse(Updater.State.UpToDate.isBusy)
+        assertFalse(Updater.State.Failed("no").isBusy)
     }
 }

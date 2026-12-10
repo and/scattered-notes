@@ -276,4 +276,27 @@ class NoteStoreTests {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun readingInTheBackgroundChangesNothingInTheFolder() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val area = File(root, "Areas/Home Office").apply { mkdirs() }
+            val file = File(area, "desk.md")
+            file.writeText(NoteFormat.serialize(Note(title = "Desk", content = "- [ ] order a lamp", categoryType = CategoryType.AREA, targetName = "Home Office")))
+            val before = file.readText()
+
+            val store = NoteStore(LocalFolder(root))
+            store.loadAll(moveAreaNotes = false)
+            assertEquals(before, file.readText())
+            assertEquals(listOf("Areas"), root.list()!!.toList())
+            assertEquals("its to-do is still found", 1, store.agendaItems().size)
+
+            // The app itself moves it the next time it is open
+            store.loadAll()
+            assertTrue(!file.exists() && File(root, "Inbox").list()!!.size == 1)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

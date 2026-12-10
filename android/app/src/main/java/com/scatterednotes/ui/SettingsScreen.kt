@@ -80,12 +80,13 @@ fun SettingsScreen(model: AppViewModel, folderName: String?, modifier: Modifier 
             val update by model.updater.state.collectAsState()
             OutlinedButton(
                 onClick = { model.updater.check(userInitiated = true) },
-                enabled = update != Updater.State.Checking && update != Updater.State.Downloading,
+                enabled = !update.isBusy,
             ) { Text("Check for Updates") }
             val status = when (val current = update) {
                 Updater.State.Checking -> "Checking…"
                 Updater.State.UpToDate -> "Scattered Notes is up to date."
                 Updater.State.Downloading -> "Downloading the update…"
+                Updater.State.Confirming -> "Android asks whether to install the update. If you don't see its question, tap Check for Updates again."
                 is Updater.State.Failed -> current.message
                 else -> "Scattered Notes checks GitHub for a new version once a day and asks before installing it."
             }
