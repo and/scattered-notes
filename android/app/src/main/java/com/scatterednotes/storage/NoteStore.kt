@@ -11,6 +11,7 @@ import com.scatterednotes.core.NoteFormat
 import com.scatterednotes.core.ProjectArea
 import java.io.IOException
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 
@@ -50,8 +51,11 @@ class NoteStore(
     private fun digest(text: String): String = WriteJournal.digest(text)
     private val fileCache = mutableMapOf<String, CachedFile>()
 
-    /** Agenda items per note, valid while the note's text, creation time and stamps are unchanged. */
-    private data class CachedAgenda(val content: String, val updatedAt: Instant, val items: List<AgendaItem>)
+    /**
+     * Agenda items per note, valid while the note's text and last update are unchanged and the day is the
+     * same: a repeating to-do has a new item each day.
+     */
+    private data class CachedAgenda(val content: String, val updatedAt: Instant, val day: LocalDate, val items: List<AgendaItem>)
     private val agendaCache = mutableMapOf<UUID, CachedAgenda>()
 
     private fun folder(path: List<String>, create: Boolean): NoteFolder? =
@@ -323,18 +327,18 @@ class NoteStore(
     fun togglePin(note: Note): Boolean = save(note.copy(isPinned = !note.isPinned))
 
     /**
-     * Flips the checkbox on a line of a note. Returns false when nothing was ticked: the note is gone, could
+     * Flips the checkbox on a line of a note; for a repeating to-do, [occurrence] is the day to tick. Returns false when nothing was ticked: the note is gone, could
      * not be written, or its file was changed elsewhere since it was read. In that case the newer text is
      * read instead, since the line number was for the older one.
      */
-    fun toggleChecklistItem(noteId: UUID, lineIndex: Int): Boolean {
+    fun toggleChecklistItem(noteId: UUID, lineIndex: Int, occurrence: LocalDate? = null): Boolean {
         try {
             if (newerOnDisk(noteId) != null) return false
         } catch (_: IOException) {
             return false
         }
         val note = notes.firstOrNull { it.id == noteId } ?: return false
-        return save(note.copy(content = Checklist.toggleLine(lineIndex, note.content)))
+        return save(note.copy(content = Checklist.toggleLine(lineIndex, note.content, occurrence, LocalDate.now(zone))))
     }
 
     /** To-dos and dated lines from every note, dated from when each line was written. */
@@ -342,11 +346,12 @@ class NoteStore(
 
     /** To-dos and dated lines of one note, dated from when each line was written. */
     fun agendaItems(note: Note): List<AgendaItem> {
+        val today = LocalDate.now(zone)
         agendaCache[note.id]?.let {
-            if (it.content == note.content && it.updatedAt == note.updatedAt) return it.items
+            if (it.content == note.content && it.updatedAt == note.updatedAt && it.day == today) return it.items
         }
-        val items = AgendaExtractor.items(note, zone)
-        agendaCache[note.id] = CachedAgenda(note.content, note.updatedAt, items)
+        val items = AgendaExtractor.items(note, zone, today)
+        agendaCache[note.id] = CachedAgenda(note.content, note.updatedAt, today, items)
         return items
     }
 

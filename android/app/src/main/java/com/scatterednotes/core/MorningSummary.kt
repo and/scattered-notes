@@ -22,7 +22,8 @@ data class MorningSummary(
         fun make(items: List<AgendaItem>, day: LocalDate): MorningSummary? {
             val open = items.filter { !it.isDone && it.date != null }
             val today = open.filter { it.date == day }
-            val overdue = open.filter { it.isTodo && it.date!! < day }.map { it.id }.toSet().size
+            // A repeating to-do missed on many days is one thing to catch up on, not many
+            val overdue = open.filter { it.isTodo && it.date!! < day }.map { it.lineId }.toSet().size
             return make(today, overdue)
         }
 

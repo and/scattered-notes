@@ -1,5 +1,7 @@
 package com.scatterednotes.core
 
+import java.time.LocalDate
+
 object Checklist {
     private val open = listOf("- [ ]", "* [ ]")
     private val done = listOf("- [x]", "- [X]", "* [x]", "* [X]")
@@ -16,8 +18,14 @@ object Checklist {
         "* [ ]" to "* [x]", "* [x]" to "* [ ]", "* [X]" to "* [ ]",
     )
 
-    /** Flips the checkbox on line [lineIndex]. A plain line becomes a checked item. Other lines are left untouched. */
-    fun toggleLine(lineIndex: Int, content: String): String {
+    /**
+     * Flips the checkbox on line [lineIndex]. A plain line becomes a checked item. Other lines are left untouched.
+     *
+     * A repeating to-do (see [Recurrence]) is ticked one day at a time: [occurrence] is the day, or null for
+     * today (or else the oldest open day).
+     */
+    fun toggleLine(lineIndex: Int, content: String, occurrence: LocalDate? = null, today: LocalDate = LocalDate.now()): String {
+        AgendaExtractor.togglingRepeating(lineIndex, content, occurrence, today)?.let { return it }
         val lines = LineText.split(content)
         if (lineIndex !in lines.indices) return content
         val line = lines[lineIndex].text
