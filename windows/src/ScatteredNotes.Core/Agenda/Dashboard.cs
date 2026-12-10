@@ -9,8 +9,16 @@ public sealed class Dashboard
     public const int UpcomingDays = 14;
 
     public required DateOnly Today { get; init; }
+    /// <summary>How many missed days of one repeating to-do show in <see cref="Overdue"/>; older ones are counted in <see cref="EarlierRepeats"/>.</summary>
+    public const int RecentRepeatDays = 7;
+
     /// <summary>Open to-dos dated before today, oldest first.</summary>
     public required List<AgendaItem> Overdue { get; init; }
+    /// <summary>
+    /// Days of a repeating to-do older than the last <see cref="RecentRepeatDays"/>, left out of
+    /// <see cref="Overdue"/> so a to-do missed for a month is not a month of rows. By the to-do's words.
+    /// </summary>
+    public List<(Note Note, string Text, int Count)> EarlierRepeats { get; init; } = [];
     /// <summary>Everything dated today, open items first.</summary>
     public required List<AgendaItem> DueToday { get; init; }
     /// <summary>Open items in the next <see cref="UpcomingDays"/> days, grouped by day.</summary>
@@ -29,10 +37,28 @@ public sealed class Dashboard
     {
         var notesById = notes.ToDictionary(n => n.Id);
         var end = today.AddDays(UpcomingDays + 1);
+        var allOverdue = items.Where(i => i.IsTodo && !i.IsDone && i.Date < today).OrderBy(i => i.Date).ToList();
+        // Keep the last days of each repeating to-do; count the older ones
+        var repeatCount = allOverdue.Where(i => i.Recurrence is not null).GroupBy(i => (i.NoteId, i.LineIndex)).ToDictionary(g => g.Key, g => g.Count());
+        var skipped = new Dictionary<(Guid, int), int>();
+        var overdue = new List<AgendaItem>();
+        foreach (var item in allOverdue)
+        {
+            var key = (item.NoteId, item.LineIndex);
+            if (item.Recurrence is not null && repeatCount[key] - skipped.GetValueOrDefault(key) > RecentRepeatDays)
+                skipped[key] = skipped.GetValueOrDefault(key) + 1;
+            else
+                overdue.Add(item);
+        }
         return new Dashboard
         {
             Today = today,
-            Overdue = items.Where(i => i.IsTodo && !i.IsDone && i.Date < today).OrderBy(i => i.Date).ToList(),
+            Overdue = overdue,
+            EarlierRepeats = skipped
+                .Where(s => notesById.ContainsKey(s.Key.Item1))
+                .Select(s => (notesById[s.Key.Item1], allOverdue.First(i => (i.NoteId, i.LineIndex) == s.Key).Text, s.Value))
+                .OrderBy(e => e.Item2, StringComparer.Ordinal)
+                .ToList(),
             DueToday = items.Where(i => i.Date == today).OrderBy(i => i.IsDone).ToList(),
             Upcoming = items
                 .Where(i => i.Date is { } d && d > today && d < end && !i.IsDone)

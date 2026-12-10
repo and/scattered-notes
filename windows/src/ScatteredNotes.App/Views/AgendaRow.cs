@@ -59,6 +59,13 @@ internal static class AgendaRow
         row.Children.Add(toggle);
 
         var trailing = Ui.Row(10);
+        if (item.Recurrence is { } rule)
+        {
+            var repeats = Ui.Icon(Symbol.ArrowRepeatAll, 12, "WcagSecondaryText");
+            ToolTip.SetTip(repeats, $"Repeats {rule}");
+            Avalonia.Automation.AutomationProperties.SetName(repeats, $"Repeats {rule}");
+            trailing.Children.Add(repeats);
+        }
         if (dateLabel is not null) trailing.Children.Add(Ui.Text(dateLabel, 12, FontWeight.Medium, "WcagOrange"));
         if (note is not null && onOpenNote is not null)
         {

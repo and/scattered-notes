@@ -32,9 +32,14 @@ public static class Checklist
     /// <summary>
     /// Flips the checkbox on line <paramref name="lineIndex"/>. A plain line becomes a checked item.
     /// Other lines, and every line ending, are left untouched.
+    ///
+    /// A repeating to-do (see <see cref="Agenda.Recurrence"/>) is ticked one day at a time and stays open:
+    /// <paramref name="occurrence"/> is the day, or null for today (or else the oldest open day).
     /// </summary>
-    public static string ToggleLine(int lineIndex, string content)
+    public static string ToggleLine(int lineIndex, string content, DateOnly? occurrence = null, DateOnly? today = null)
     {
+        if (Agenda.AgendaExtractor.TogglingRepeating(lineIndex, content, occurrence, today ?? DateOnly.FromDateTime(DateTime.Now)) is { } repeating)
+            return repeating;
         var lines = LineText.Split(content);
         if (lineIndex < 0 || lineIndex >= lines.Count) return content;
         var line = lines[lineIndex].Text;

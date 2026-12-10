@@ -435,7 +435,7 @@ internal sealed class EditorView : UserControl
             _agendaList.Children.Add(AgendaRow.Build(item, () =>
             {
                 // Edit the live text so the toggle is not overwritten by the next autosave
-                _text.Text = Checklist.ToggleLine(item.LineIndex, _text.Text ?? "");
+                _text.Text = Checklist.ToggleLine(item.LineIndex, _text.Text ?? "", item.Recurrence is not null && !item.IsDone ? item.Date : null);
                 SaveNow();
             }, details: details));
         }
