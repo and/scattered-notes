@@ -23,10 +23,14 @@ internal sealed class UpdateWindow : Window
     private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 1, IsVisible = false };
 
     /// <summary>Shows a found release, "up to date", or an error message.</summary>
-    public static void Show(AppState state, Updater updater, Release? release, string? error, Action quit)
+    /// <param name="asked">
+    /// Whether the person asked for the check. Only then does the window stay above other windows; one that
+    /// comes up by itself must not cover what the person is doing.
+    /// </param>
+    public static void Show(AppState state, Updater updater, Release? release, string? error, Action quit, bool asked)
     {
         s_open?.Close();
-        s_open = new UpdateWindow(state, updater, quit);
+        s_open = new UpdateWindow(state, updater, quit) { Topmost = asked };
         s_open.Closed += (_, _) => s_open = null;
         s_open.Present(release, error);
         s_open.Show();
@@ -44,7 +48,6 @@ internal sealed class UpdateWindow : Window
         MaxHeight = 640;
         CanResize = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        Topmost = true;
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://ScatteredNotes/Assets/AppIcon.ico")));
         this.Themed(BackgroundProperty, "PaneBackground");
         _notes.Themed(Border.BorderBrushProperty, "CardBorder").Themed(Border.BackgroundProperty, "CardBackground");
@@ -92,6 +95,13 @@ internal sealed class UpdateWindow : Window
 
         _title.Text = $"Scattered Notes {release.Version} is available";
         _subtitle.Text = $"You have version {current}. Your notes are plain files in your notes folder and are not touched by updating.";
+        if (OperatingSystem.IsLinux() && Updater.AssetFor(release) is { } file)
+        {
+            // The app cannot replace itself on Linux, so it says which file comes and what to do with it
+            _subtitle.Text += Updater.InstalledFromPackage && file.Name.EndsWith(".deb", StringComparison.OrdinalIgnoreCase)
+                ? $"\n\nDownload gets {file.Name}. Open it to install the new version, then start Scattered Notes again."
+                : $"\n\nDownload gets {file.Name}. Unpack it and run the install.sh in it, then start Scattered Notes again.";
+        }
         var notes = new MarkdownView(_ => { }) { MaxHeight = 320 };
         notes.Render(release.Notes.Length > 0 ? release.Notes : "No release notes.");
         _notes.Child = new StackPanel { Children = { new TextBlock { Text = "What's new", FontWeight = FontWeight.SemiBold, Margin = new Thickness(24, 14, 24, 0) }, notes } };

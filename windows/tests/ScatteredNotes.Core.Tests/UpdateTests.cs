@@ -31,6 +31,43 @@ public class UpdateTests
     }
 
     [Fact]
+    public void ALinuxAppIsOfferedOnlyAReleaseWithADownloadForIt()
+    {
+        var installed = V("1.1.0");
+        string[] linux =
+        [
+            "ScatteredNotes-1.1.1-mac.zip", "ScatteredNotes-1.1.1-linux-x64.tar.gz", "ScatteredNotes-1.1.1-linux-arm64.tar.gz",
+            "scattered-notes_1.1.1_amd64.deb", "scattered-notes_1.1.1_arm64.deb", "SHA256SUMS",
+        ];
+        // A release with a Windows file and none for Linux is nothing a Linux user can install
+        Assert.False(R("v1.1.1").IsUpdate(installed, null, UpdateTarget.LinuxX64));
+        Assert.False(R("v1.1.1", ["ScatteredNotes-1.1.1-linux-x64.tar.gz"]).IsUpdate(installed, null, UpdateTarget.LinuxArm64));
+        Assert.True(R("v1.1.1", linux).IsUpdate(installed, null, UpdateTarget.LinuxX64));
+        Assert.True(R("v1.1.1", linux).IsUpdate(installed, null, UpdateTarget.LinuxArm64));
+        Assert.False(R("v1.1.1", linux).IsUpdate(installed, null, UpdateTarget.Windows));
+        Assert.False(R("v1.1.1", linux).IsUpdate(installed, "v1.1.1", UpdateTarget.LinuxX64));
+        Assert.False(R("v1.1.0", linux).IsUpdate(installed, null, UpdateTarget.LinuxX64));
+    }
+
+    [Fact]
+    public void TheDownloadIsTheOneForTheProcessorAndTheWayTheAppWasInstalled()
+    {
+        var release = R("v1.1.1",
+        [
+            "ScatteredNotes-1.1.1-windows.exe", "ScatteredNotes-1.1.1-linux-x64.tar.gz", "ScatteredNotes-1.1.1-linux-arm64.tar.gz",
+            "scattered-notes_1.1.1_amd64.deb", "scattered-notes_1.1.1_arm64.deb",
+        ]);
+        Assert.Equal("ScatteredNotes-1.1.1-windows.exe", release.AssetFor(UpdateTarget.Windows)?.Name);
+        Assert.Equal("ScatteredNotes-1.1.1-linux-x64.tar.gz", release.AssetFor(UpdateTarget.LinuxX64)?.Name);
+        Assert.Equal("scattered-notes_1.1.1_amd64.deb", release.AssetFor(UpdateTarget.LinuxX64, package: true)?.Name);
+        Assert.Equal("ScatteredNotes-1.1.1-linux-arm64.tar.gz", release.AssetFor(UpdateTarget.LinuxArm64)?.Name);
+        Assert.Equal("scattered-notes_1.1.1_arm64.deb", release.AssetFor(UpdateTarget.LinuxArm64, package: true)?.Name);
+        // Without a package in the release, the other kind is better than nothing
+        Assert.Equal("ScatteredNotes-1.1.1-linux-x64.tar.gz",
+            R("v1.1.1", ["ScatteredNotes-1.1.1-linux-x64.tar.gz"]).AssetFor(UpdateTarget.LinuxX64, package: true)?.Name);
+    }
+
+    [Fact]
     public void OnlyNewerPublishedReleasesWithAWindowsDownloadAreOffered()
     {
         var installed = V("1.1.0");
