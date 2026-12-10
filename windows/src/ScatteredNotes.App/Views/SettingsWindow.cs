@@ -161,7 +161,7 @@ internal sealed class SettingsWindow : Window
             var reason = OperatingSystem.IsWindows()
                 ? $"{current.DisplayString} is already used by Windows or another app. Pick another shortcut."
                 : OperatingSystem.IsLinux() && GnomeShortcuts.IsAvailable
-                    ? $"{current.DisplayString} is already used by another custom shortcut. Pick another shortcut."
+                    ? $"{current.DisplayString} is already used by GNOME or by another custom shortcut. Pick another shortcut."
                     : OperatingSystem.IsLinux()
                         ? "Global shortcuts need GNOME. On other desktops, bind a key to run ScatteredNotes --quick-capture or --search."
                         : "Global shortcuts only work on Windows and Linux.";
