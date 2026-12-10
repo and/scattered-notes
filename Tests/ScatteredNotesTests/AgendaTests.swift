@@ -209,6 +209,33 @@ final class AgendaTests: XCTestCase {
                                        now: now ?? monday, calendar: calendar)
     }
 
+    func testWordsThatOnlyLookLikeADayAreNotADay() {
+        func parsed(_ line: String) -> Date? { AgendaExtractor.parseDate(in: line, reference: calendar.startOfDay(for: monday), calendar: calendar) }
+        // Monday 26 Oct 2026
+        XCTAssertNil(parsed("finish the 1st draft"))
+        XCTAssertNil(parsed("meet on the 2nd floor"))
+        XCTAssertEqual(parsed("pay rent on the 1st"), day(11, 1))
+        XCTAssertEqual(parsed("pay rent on the 28th."), day(10, 28))
+        XCTAssertEqual(parsed("dentist the 28th at noon"), day(10, 28))
+
+        XCTAssertNil(parsed("ask what was agreed last friday"))
+        XCTAssertNil(parsed("notes from the previous monday"))
+        XCTAssertEqual(parsed("call the bank friday"), day(10, 30))
+        XCTAssertEqual(parsed("call the bank next friday"), day(11, 6))
+
+        XCTAssertEqual(parsed("renew passport oct 28 2027"), day(10, 28, year: 2027))
+        XCTAssertEqual(parsed("renew passport 3 March, 2028"), day(3, 3, year: 2028))
+        XCTAssertEqual(parsed("what happened on jan 5 2026"), day(1, 5), "a written year is kept, also in the past")
+        XCTAssertEqual(parsed("buy milk oct 28"), day(10, 28))
+
+        XCTAssertNil(parsed("read https://example.com/2026-11-02/friday-plans"))
+        XCTAssertNil(parsed("print report-2026-10-28.pdf"))
+        XCTAssertNil(parsed("open notes.oct 3.md and tomorrow-plan.txt"))
+        XCTAssertEqual(parsed("read https://example.com/2026-11-02 tomorrow"), day(10, 27))
+        XCTAssertEqual(parsed("lunch on 2026-11-02."), day(11, 2))
+        XCTAssertEqual(parsed("lunch (2026-11-02) with Sam"), day(11, 2))
+    }
+
     func testCodeBlocksAreNotReadAsToDos() {
         let content = "- [ ] real one tomorrow\n```markdown\n- [ ] example tomorrow\ncall the bank friday\n```\n~~~~\n```\n- [x] still code\n~~~\n~~~~\ncall the bank friday"
         XCTAssertEqual(AgendaExtractor.codeLines(in: content.components(separatedBy: "\n")), [1, 2, 3, 4, 5, 6, 7, 8, 9])
