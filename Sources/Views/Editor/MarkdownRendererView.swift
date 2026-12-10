@@ -112,6 +112,7 @@ public struct MarkdownRendererView: View {
                     .font(.system(size: size(15)))
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(isChecked ? "Mark \(taskText) as not done" : "Mark \(taskText) as done")
             
             Text(parseInlineMarkdown(taskText))
                 .font(.system(size: size(14)))

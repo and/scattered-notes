@@ -18,6 +18,8 @@ public struct DashboardView: View {
     /// Quick search: only items matching every word are shown
     @State private var query = ""
     @FocusState private var searchFocused: Bool
+    /// System Settings ▸ Accessibility ▸ Display ▸ Reduce Motion: then nothing slides or fades
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// `.dashboard` for every note, or a project or area for only its notes
     var scope: SidebarSelection
@@ -55,7 +57,7 @@ public struct DashboardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     header(snapshot) { section in
-                        withAnimation { proxy.scrollTo(section, anchor: .top) }
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(section, anchor: .top) }
                     }
 
                     if !isEmpty {
@@ -175,6 +177,17 @@ public struct DashboardView: View {
                 onOpenNote(note)
                 return .handled
             }
+            // Space ticks the item the arrow keys are on, as a click on its circle does
+            .onKeyPress(.space) {
+                let items = navigableItems(snapshot)
+                guard let index = items.firstIndex(where: { $0.id == focusedItemID }) else { return .ignored }
+                let item = items[index]
+                // A ticked item leaves its place; the arrow keys go on from the row that takes it
+                focusedItemID = (index + 1 < items.count ? items[index + 1] : index > 0 ? items[index - 1] : item).id
+                storageManager.toggleChecklistItem(noteID: item.noteID, lineIndex: item.lineIndex,
+                                                   occurrence: item.recurrence != nil && !item.isDone ? item.date : nil)
+                return .handled
+            }
             .onChange(of: focusRequest) { _, request in
                 guard request == .dashboard else { return }
                 focusRequest = nil
@@ -277,7 +290,7 @@ public struct DashboardView: View {
                     Spacer()
                     Button(showCompleted ? "Hide Completed" : "Show Completed",
                            systemImage: showCompleted ? "eye.slash" : "eye") {
-                        withAnimation { showCompleted.toggle() }
+                        withAnimation(reduceMotion ? nil : .default) { showCompleted.toggle() }
                     }
                     .buttonStyle(.borderless)
                     .foregroundColor(.wcagSecondaryText)
@@ -372,7 +385,7 @@ public struct DashboardView: View {
         if !snapshot.completed.isEmpty {
             let groups = completedGroups(snapshot.completed)
             VStack(alignment: .leading, spacing: 4) {
-                Button(action: { withAnimation { completedExpanded.toggle() } }) {
+                Button(action: { withAnimation(reduceMotion ? nil : .default) { completedExpanded.toggle() } }) {
                     HStack(spacing: 8) {
                         Image(systemName: completedExpanded ? "chevron.down" : "chevron.right")
                             .font(.system(size: 11, weight: .bold))
@@ -528,6 +541,7 @@ private struct AgendaRow: View {
 
     @State private var isHovering = false
     @State private var isEditingDate = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -535,7 +549,7 @@ private struct AgendaRow: View {
                 Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16))
                     .foregroundColor(item.isDone ? .wcagGreen : .wcagSecondaryText)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             }
             .buttonStyle(.plain)
             .help(item.isDone ? "Mark as not done" : "Mark as done")
@@ -600,8 +614,8 @@ private struct AgendaRow: View {
                 .fill(isFocused ? Color.wcagBlue.opacity(0.18) : (isHovering ? Color(nsColor: .quaternaryLabelColor).opacity(0.5) : .clear))
         )
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: isHovering)
-        .animation(.default, value: item.isDone)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .default, value: item.isDone)
     }
 }
 

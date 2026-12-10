@@ -84,6 +84,7 @@ public struct QuickCaptureView: View {
                 }
                 .buttonStyle(.plain)
                 .help(settings.quickNoteAutoSave ? "Done" : "Close without saving")
+                .accessibilityLabel(settings.quickNoteAutoSave ? "Done" : "Close without saving")
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -464,6 +465,9 @@ public struct NewProjectAreaSheet: View {
                                 )
                         }
                         .buttonStyle(.plain)
+                        // The symbol's name read as words: "book.fill" is "book fill"
+                        .accessibilityLabel(icon.replacingOccurrences(of: ".", with: " "))
+                        .accessibilityAddTraits(selectedIcon == icon ? .isSelected : [])
                     }
                 }
             }

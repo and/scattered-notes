@@ -332,6 +332,7 @@ public struct NoteDetailEditorView: View {
                     }
                     .buttonStyle(.plain)
                     .help(showAgendaInspector ? "Hide Agenda" : "Show Agenda")
+                    .accessibilityLabel(showAgendaInspector ? "Hide Agenda" : "Show Agenda")
                 }
                 
                 // Links column toggle
@@ -341,6 +342,7 @@ public struct NoteDetailEditorView: View {
                 }
                 .buttonStyle(.plain)
                 .help(showLinksPanel ? "Hide Links" : "Show Links")
+                .accessibilityLabel(showLinksPanel ? "Hide Links" : "Show Links")
                 .accessibilityIdentifier("linksToggle")
                 
                 }
@@ -354,6 +356,7 @@ public struct NoteDetailEditorView: View {
                 }
                 .buttonStyle(.plain)
                 .help(note.isPinned ? "Unpin Note" : "Pin Note")
+                .accessibilityLabel(note.isPinned ? "Unpin Note" : "Pin Note")
                 
                 if isFloating {
                     Button(action: { showingOpacity.toggle() }) {
