@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using FluentIcons.Avalonia;
@@ -17,6 +18,38 @@ internal static class Ui
     {
         control.Bind(property, control.GetResourceObservable(resourceKey));
         return control;
+    }
+
+    /// <summary>
+    /// Makes text pasted into a note's text box use the box's own line ending (<see cref="TextBox.NewLine"/>).
+    /// The Windows clipboard gives "\r\n", and the text box would put it as it is into a note written with "\n".
+    /// </summary>
+    public static T PastesWithOwnLineEndings<T>(this T box) where T : TextBox
+    {
+        box.PastingFromClipboard += async (_, e) =>
+        {
+            if (box.IsReadOnly || TopLevel.GetTopLevel(box)?.Clipboard is not { } clipboard) return;
+            // Taken over from the text box, which reads the clipboard the same way
+            e.Handled = true;
+            string? text;
+            try
+            {
+                text = await clipboard.TryGetTextAsync();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // Another program holds the clipboard, or what it holds is not text
+                return;
+            }
+            if (string.IsNullOrEmpty(text)) return;
+            // Typed as text input, so it replaces a selection and can be undone like typing
+            box.RaiseEvent(new Avalonia.Input.TextInputEventArgs
+            {
+                RoutedEvent = Avalonia.Input.InputElement.TextInputEvent,
+                Text = Core.Text.LineText.WithBreak(text, box.NewLine),
+            });
+        };
+        return box;
     }
 
     /// <summary>Sets a few properties on a control while building it.</summary>

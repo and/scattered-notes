@@ -43,6 +43,17 @@ public static class LineText
         return crlf > lf ? "\r\n" : "\n";
     }
 
+    /// <summary>
+    /// <paramref name="text"/> with every line ending written as <paramref name="lineBreak"/>. For text that
+    /// comes from elsewhere (the clipboard on Windows gives "\r\n") and goes into a note that uses another
+    /// ending: a note with both kinds shows stray characters or doubled lines in other apps.
+    /// </summary>
+    public static string WithBreak(string text, string lineBreak)
+    {
+        if (!text.Contains('\r') && (lineBreak == "\n" || !text.Contains('\n'))) return text;
+        return string.Concat(Split(text).Select(line => line.Text + (line.Break.Length == 0 ? "" : lineBreak)));
+    }
+
     /// <summary>Trims spaces and tabs, like Swift's <c>.whitespaces</c> set, but never line breaks.</summary>
     public static string TrimWhitespace(string text) => TrimEndWhitespace(TrimStartWhitespace(text));
 
