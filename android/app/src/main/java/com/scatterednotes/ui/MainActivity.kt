@@ -3,7 +3,6 @@ package com.scatterednotes.ui
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -135,7 +134,6 @@ fun ScatteredNotesApp(model: AppViewModel, sharedText: String?, onSharedTextUsed
     }
 
     if (openNote != null) {
-        BackHandler { openNote = null }
         // A new note has no ID until something is typed in it
         EditorScreen(model, state, openNote.takeIf { it != NEW_NOTE }?.let(UUID::fromString), onClose = { openNote = null })
         return

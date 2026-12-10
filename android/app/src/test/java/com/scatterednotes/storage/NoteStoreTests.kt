@@ -211,4 +211,33 @@ class NoteStoreTests {
         assertFalse(store.save(Note(title = "Errands", content = "buy tomatoes")))
         assertTrue(store.notes.isEmpty())
     }
+
+    @Test
+    fun aDeletedNoteIsPutBackAsItWas() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val store = NoteStore(LocalFolder(root))
+            store.loadAll()
+            store.createNote("Errands", "call the bank tomorrow", CategoryType.PROJECT, "Home")
+            val note = store.notes.single()
+            val file = File(root, note.filePath!!)
+            val text = file.readText()
+
+            assertTrue(store.delete(note))
+            assertFalse(file.exists())
+            assertTrue(store.restore(note))
+            assertEquals(text, file.readText())
+            assertEquals(listOf(note), store.notes)
+            assertEquals(null, store.newerOnDisk(note.id))
+
+            // Its old name was taken meanwhile: it comes back under another one
+            assertTrue(store.delete(note))
+            file.writeText("someone else's note")
+            assertTrue(store.restore(note))
+            assertEquals("someone else's note", file.readText())
+            assertEquals(note.content, store.notes.single { it.id == note.id }.content)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

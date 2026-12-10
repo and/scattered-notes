@@ -35,6 +35,9 @@ data class NotesState(
     val folderProblem: String? = null,
 )
 
+/** A short message for the person, with something they can do about it if [action] is set. */
+data class Notice(val message: String, val action: String? = null, val onAction: () -> Unit = {})
+
 /**
  * How a save ended: the note as written, or null when it could not be written, and the first state that holds it.
  * With [changedElsewhere] nothing was written: [note] is the newer version found in the file, which was changed
@@ -62,12 +65,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Name of the picked folder, or null when notes are kept in the app's own storage. */
     val folderName: StateFlow<String?> = _folderName.asStateFlow()
 
-    private val _problem = MutableStateFlow<String?>(null)
-    /** Something that went wrong and the person should know about, until [problemShown] */
-    val problem: StateFlow<String?> = _problem.asStateFlow()
+    private val _notice = MutableStateFlow<Notice?>(null)
+    /** Something the person should know about, such as a note that could not be saved, until [noticeShown] */
+    val notice: StateFlow<Notice?> = _notice.asStateFlow()
 
-    fun problemShown() {
-        _problem.value = null
+    fun noticeShown() {
+        _notice.value = null
+    }
+
+    private fun tell(message: String) {
+        _notice.value = Notice(message)
     }
 
     /** Only read and written on the storage thread */
@@ -109,7 +116,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _problem.value = "That couldn't be done. Check the notes folder in Settings."
+                tell("That couldn't be done. Check the notes folder in Settings.")
             }
             publish()
         }
@@ -152,7 +159,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 base != null && store.save(base.copy(title = title, content = content, tags = Mentions.names(Mentions.Kind.TAG, content)))
             }
             publish()
-            if (newer == null && !saved) _problem.value = "The note couldn't be saved. Check the notes folder in Settings."
+            if (newer == null && !saved) tell("The note couldn't be saved. Check the notes folder in Settings.")
             val result = SaveResult(newer ?: if (saved) store.notes.firstOrNull { it.id == id } else null, revision, newer != null)
             launch(Dispatchers.Main) { onDone(result) }
         }
@@ -166,14 +173,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val beside = notes.firstOrNull { it.id == id }
         val name = (title.trim().ifEmpty { Note(content = content).displayTitle }) + " (conflicting copy)"
         createNote(name, content, beside?.categoryType ?: CategoryType.INBOX, beside?.targetName, Mentions.names(Mentions.Kind.TAG, content))
-        _problem.value = "This note was changed on another device. What you typed here is kept as \"$name\"."
+        tell("This note was changed on another device. What you typed here is kept as \"$name\".")
     }
 
     /** Deletes the note with this ID as the store has it, so one saved a moment ago is found too. */
-    fun delete(id: UUID) = onStore { notes.firstOrNull { it.id == id }?.let { delete(it) } }
+    fun delete(id: UUID) = onStore { remove(id, "Note deleted") }
 
     /** Removes a note emptied in its editor, unless its file was changed elsewhere meanwhile and so is not empty. */
-    fun deleteEmptied(id: UUID) = onStore { if (newerOnDisk(id) == null) notes.firstOrNull { it.id == id }?.let { delete(it) } }
+    fun deleteEmptied(id: UUID) = onStore { if (newerOnDisk(id) == null) remove(id, "The emptied note was deleted") }
+
+    /** Deletes the note and offers to put it back, with the text it had in its file. */
+    private fun NoteStore.remove(id: UUID, message: String) {
+        val note = notes.firstOrNull { it.id == id } ?: return
+        if (!delete(note)) return tell("The note couldn't be deleted. Check the notes folder in Settings.")
+        _notice.value = Notice(message, "Undo") {
+            onStore { if (!restore(note)) tell("The note couldn't be put back. Check the notes folder in Settings.") }
+        }
+    }
 
     fun togglePin(id: UUID) = onStore {
         // The pin goes onto the newest version of the note
@@ -184,7 +200,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun toggle(item: AgendaItem) = onStore {
         // A repeating to-do is ticked for the day the item shows
         if (!toggleChecklistItem(item.noteId, item.lineIndex, if (item.recurrence != null && !item.isDone) item.date else null)) {
-            _problem.value = "That note has changed since it was read. Check the list and tick it again."
+            tell("That note has changed since it was read. Check the list and tick it again.")
         }
     }
 
@@ -198,7 +214,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             resolver.takePersistableUriPermission(tree, flags)
         } catch (_: SecurityException) {
             // Some folders, such as ones of a cloud app, cannot be kept after the picker closes
-            _problem.value = "Android doesn't let apps keep using that folder. Choose another one."
+            tell("Android doesn't let apps keep using that folder. Choose another one.")
             return
         }
         pickedTree()?.takeIf { it != tree }?.let { old ->
