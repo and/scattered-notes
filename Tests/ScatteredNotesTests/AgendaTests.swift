@@ -209,6 +209,17 @@ final class AgendaTests: XCTestCase {
                                        now: now ?? monday, calendar: calendar)
     }
 
+    func testCodeBlocksAreNotReadAsToDos() {
+        let content = "- [ ] real one tomorrow\n```markdown\n- [ ] example tomorrow\ncall the bank friday\n```\n~~~~\n```\n- [x] still code\n~~~\n~~~~\ncall the bank friday"
+        XCTAssertEqual(AgendaExtractor.codeLines(in: content.components(separatedBy: "\n")), [1, 2, 3, 4, 5, 6, 7, 8, 9])
+        XCTAssertEqual(resolve(content),
+                       "- [ ] real one tomorrow 📅 2026-10-27\n```markdown\n- [ ] example tomorrow\ncall the bank friday\n```\n~~~~\n```\n- [x] still code\n~~~\n~~~~\ncall the bank friday 📅 2026-10-30",
+                       "no day is written into code")
+        let items = AgendaExtractor.items(from: Note(title: "Doc", content: content), calendar: calendar, now: monday)
+        XCTAssertEqual(items.map(\.text), ["real one tomorrow", "call the bank friday"])
+        XCTAssertEqual(items.map(\.lineIndex), [0, 10])
+    }
+
     func testALineThatStartsWithATagIsNotAHeading() {
         XCTAssertTrue(AgendaExtractor.isHeading("# Plans"))
         XCTAssertTrue(AgendaExtractor.isHeading("###\tPlans"))

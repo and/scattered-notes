@@ -62,8 +62,9 @@ public enum AgendaExtractor {
         let content = LogLines.hasStamps(note.content) ? LogLines.parse(note.content, calendar: calendar).text : note.content
         let lines = content.components(separatedBy: .newlines)
         let ticked = tickedDays(in: lines, calendar: calendar)
+        let code = codeLines(in: lines)
 
-        for (index, rawLine) in lines.enumerated() {
+        for (index, rawLine) in lines.enumerated() where !code.contains(index) {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
             guard !trimmed.isEmpty, !isHeading(trimmed) else { continue }
 
@@ -280,7 +281,8 @@ public enum AgendaExtractor {
 
         var lines = content.components(separatedBy: "\n")
         var previousDate: Date?
-        for index in lines.indices {
+        let code = codeLines(in: lines)
+        for index in lines.indices where !code.contains(index) {
             let line = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !isHeading(line) else { continue }
             let key = displayText(for: line)
@@ -370,6 +372,27 @@ public enum AgendaExtractor {
         lines[lineIndex] = series + " 🔁 " + rule.text + marker("📅", newStart, calendar: calendar)
         lines.insert(record, at: lineIndex + 1)
         return lines.joined(separator: "\n")
+    }
+
+    /// The lines of a fenced code block, with its fences: from a line that starts with three or more
+    /// backticks or tildes to the next line of only such marks, or to the end when none follows.
+    /// Code is not something to do: `- [ ] item` in an example stays an example, and no day is written into it.
+    static func codeLines(in lines: [String]) -> Set<Int> {
+        var result: Set<Int> = []
+        var fence: (mark: Character, count: Int)?
+        for (index, raw) in lines.enumerated() {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let mark = line.first
+            let count = mark == "`" || mark == "~" ? line.prefix { $0 == mark }.count : 0
+            if let open = fence {
+                result.insert(index)
+                if mark == open.mark, count >= open.count, line.count == count { fence = nil }
+            } else if count >= 3, let mark {
+                result.insert(index)
+                fence = (mark, count)
+            }
+        }
+        return result
     }
 
     /// Whether a line, without the spaces before it, is a Markdown heading: one to six `#` and then a
