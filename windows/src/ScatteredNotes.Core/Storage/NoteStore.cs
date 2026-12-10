@@ -136,6 +136,9 @@ public sealed class NoteStore : IDisposable
     /// <summary>The app's own folders, never read as loose project folders.</summary>
     private static readonly string[] AppFolders = ["Inbox", "Projects", "Areas"];
 
+    /// <summary>Where the Mac, iPhone and Android apps keep the pictures of notes, at the top of the notes folder.</summary>
+    public const string AttachmentsFolder = "attachments";
+
     /// <summary>
     /// Top-level folders of the notes folder that hold notes but aren't the app's own, as an Obsidian vault has.
     /// Each shows as a project of the same name and its notes stay where they are.
@@ -924,11 +927,81 @@ public sealed class NoteStore : IDisposable
 
     public sealed class RelocationException(string message) : Exception(message);
 
+    /// <param name="Notes">Notes brought into the new folder.</param>
+    /// <param name="OtherFiles">Pictures, project icons and other files brought with them.</param>
+    /// <param name="LeftBehind">Files still in the old folder because the new one has another file of that name.</param>
+    public sealed record RelocationResult(int Notes, int OtherFiles, IReadOnlyList<string> LeftBehind);
+
     /// <summary>
     /// Points the app at <paramref name="newRoot"/> and moves every note, project and area folder and their
     /// metadata from the current folder and the default folder into it. Returns the number of notes moved.
     /// </summary>
-    public int RelocateStorage(string newRoot, string? defaultRoot = null)
+    public int RelocateStorage(string newRoot, string? defaultRoot = null) => Relocate(newRoot, defaultRoot).Notes;
+
+    /// <summary>
+    /// Points the app at <paramref name="newRoot"/>. With <paramref name="move"/>, everything of the notes comes
+    /// along from the current folder and the default folder: Inbox, Projects and Areas, the pictures in
+    /// <c>attachments</c>, notes at the top of the folder, and folders of notes beside them, with all their
+    /// files. Without it, nothing is moved: the folder is used as it is, for one that already holds the notes.
+    ///
+    /// Everything is copied first, and the old files are removed only after the app has switched over. If a
+    /// file cannot be copied, the copies are taken back and nothing changes, so the notes are never left half
+    /// in one folder and half in the other.
+    /// </summary>
+    public RelocationResult Relocate(string newRoot, string? defaultRoot = null, bool move = true)
+    {
+        var (destination, sources) = RelocationFolders(newRoot, defaultRoot);
+        StopWatching();
+        try
+        {
+            var copied = move ? Relocation.Copy(Relocation.Plan(sources), destination) : new Relocation();
+            SwitchTo(destination);
+            return copied.RemoveSources();
+        }
+        finally
+        {
+            // Whatever happened, changes made by other apps are followed again
+            if (_enableFileWatcher && _watcher is null) StartWatching();
+        }
+    }
+
+    /// <summary>
+    /// <see cref="Relocate"/> with the copying and removing of files done off the calling thread. If a note is
+    /// changed here while the copy runs, nothing is moved and the caller is told to try again.
+    /// </summary>
+    public async Task<RelocationResult> RelocateAsync(string newRoot, string? defaultRoot = null, bool move = true)
+    {
+        var (destination, sources) = RelocationFolders(newRoot, defaultRoot);
+        StopWatching();
+        try
+        {
+            var version = _version;
+            var copied = move
+                ? await Task.Run(() => Relocation.Copy(Relocation.Plan(sources), destination))
+                : new Relocation();
+            if (version != _version)
+            {
+                await Task.Run(copied.Undo);
+                throw new RelocationException("A note was changed while your notes were being moved, so nothing was moved. Try again.");
+            }
+            SwitchTo(destination);
+            return await Task.Run(copied.RemoveSources);
+        }
+        finally
+        {
+            if (_enableFileWatcher && _watcher is null) StartWatching();
+        }
+    }
+
+    /// <summary>How many notes <see cref="Relocate"/> would move into <paramref name="newRoot"/>, without touching anything.</summary>
+    public int NotesToRelocate(string newRoot, string? defaultRoot = null)
+    {
+        var (_, sources) = RelocationFolders(newRoot, defaultRoot);
+        return Relocation.Plan(sources).Count(f => f.IsNote);
+    }
+
+    /// <summary>The new folder and the folders whose notes move into it: the current one and the default one.</summary>
+    private (string Destination, List<string> Sources) RelocationFolders(string newRoot, string? defaultRoot)
     {
         var destination = Path.GetFullPath(newRoot);
         var sources = new List<string> { Path.GetFullPath(RootPath) };
@@ -938,16 +1011,12 @@ public sealed class NoteStore : IDisposable
 
         if (sources.Any(s => IsInside(destination, s)))
             throw new RelocationException("The new folder can't be inside a folder that currently holds your notes.");
+        return (destination, sources);
+    }
 
-        StopWatching();
-        var moved = 0;
-        foreach (var source in sources)
-        {
-            foreach (var folder in new[] { "Inbox", "Projects", "Areas" })
-                moved += MoveContents(Path.Combine(source, folder), Path.Combine(destination, folder));
-        }
+    private void SwitchTo(string destination)
+    {
         Directory.CreateDirectory(destination);
-
         if (!SamePath(_settings.NotesDirectory, destination))
         {
             // The settings handler reloads and restarts the watcher
@@ -958,42 +1027,180 @@ public sealed class NoteStore : IDisposable
             LoadAll();
             if (_enableFileWatcher) StartWatching();
         }
-        return moved;
+    }
+
+    /// <summary>
+    /// The files of one move of the notes folder. Uses nothing of the store, so it can run on any thread.
+    /// </summary>
+    private sealed class Relocation
+    {
+        private readonly List<(string Source, string Copy, bool IsNote)> _copied = [];
+        /// <summary>Originals the new folder already has, to be removed without having been copied.</summary>
+        private readonly List<string> _superseded = [];
+        private readonly List<string> _leftBehind = [];
+
+        /// <param name="Source">Full path of the file.</param>
+        /// <param name="Relative">Where it is in its notes folder, and where it goes in the new one.</param>
+        /// <param name="Root">The notes folder it is in now.</param>
+        public sealed record PlannedFile(string Source, string Relative, bool IsNote, string Root);
+
+        private static readonly string[] Clutter = [".DS_Store", "desktop.ini", "Thumbs.db"];
+
+        /// <summary>Folders made in the new place and folders walked in the old one, for cleaning up after.</summary>
+        private readonly List<string> _madeFolders = [];
+        private readonly HashSet<string> _sourceFolders = [];
+
+        /// <summary>Everything of the notes in <paramref name="sources"/>. What is not the app's stays out: other files and folders at the top, such as <c>.obsidian</c>.</summary>
+        public static List<PlannedFile> Plan(IEnumerable<string> sources)
+        {
+            var files = new List<PlannedFile>();
+            foreach (var source in sources)
+            {
+                if (!Directory.Exists(source)) continue;
+                var folders = AppFolders.Append(AttachmentsFolder)
+                    .Concat(DiscoverLooseFolders(source).Select(f => f.Name))
+                    .Distinct(StringComparer.FromComparison(PathComparison));
+                foreach (var folder in folders) AddTree(Path.Combine(source, folder), folder, source, files);
+                // Notes at the top of the folder, as in an Obsidian vault
+                foreach (var file in Directory.EnumerateFiles(source, "*.md").Where(f => !IsHidden(f)))
+                    files.Add(new PlannedFile(file, Path.GetFileName(file), true, source));
+            }
+            return files;
+        }
+
+        private static void AddTree(string directory, string relative, string root, List<PlannedFile> files)
+        {
+            if (!Directory.Exists(directory)) return;
+            foreach (var dir in Directory.EnumerateDirectories(directory))
+                AddTree(dir, Path.Combine(relative, Path.GetFileName(dir)), root, files);
+            foreach (var file in Directory.EnumerateFiles(directory))
+            {
+                var name = Path.GetFileName(file);
+                // Leftovers of a write that was cut short, and what the system scatters, are not worth moving
+                if (Clutter.Contains(name) || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) continue;
+                files.Add(new PlannedFile(file, Path.Combine(relative, name), name.EndsWith(".md", StringComparison.OrdinalIgnoreCase), root));
+            }
+        }
+
+        /// <summary>
+        /// Copies the planned files into <paramref name="destination"/> and leaves the originals alone. A note
+        /// whose name is taken gets a number. Another file whose name is taken stays where it is, since notes
+        /// point at it by name: left out when the one there is the same, reported when it differs. If a copy
+        /// fails, the copies made so far are removed and the error is thrown.
+        /// </summary>
+        public static Relocation Copy(List<PlannedFile> plan, string destination)
+        {
+            var result = new Relocation();
+            try
+            {
+                result.CopyAll(plan, destination);
+                return result;
+            }
+            catch
+            {
+                result.Undo();
+                throw;
+            }
+        }
+
+        private void CopyAll(List<PlannedFile> plan, string destination)
+        {
+            MakeFolder(destination);
+            // Fails here, before anything is copied, when the folder cannot be written
+            var probe = Path.Combine(destination, $".write-test-{Guid.NewGuid():N}.tmp");
+            File.WriteAllBytes(probe, []);
+            File.Delete(probe);
+
+            foreach (var file in plan)
+            {
+                // The file's folder and the folders above it, up to but not the notes folder itself
+                for (var folder = Path.GetDirectoryName(file.Source); folder is not null && IsInside(folder, file.Root); folder = Path.GetDirectoryName(folder))
+                {
+                    if (!_sourceFolders.Add(folder)) break;
+                }
+                var target = Path.Combine(destination, file.Relative);
+                MakeFolder(Path.GetDirectoryName(target)!);
+                if (file.IsNote)
+                {
+                    target = UniqueDestination(Path.GetFileName(target), Path.GetDirectoryName(target)!);
+                }
+                else if (File.Exists(target))
+                {
+                    // Project icons already chosen in the new folder win
+                    if (Path.GetFileName(target) == MetadataFileName || SameBytes(file.Source, target)) _superseded.Add(file.Source);
+                    else _leftBehind.Add(file.Source);
+                    continue;
+                }
+                File.Copy(file.Source, target);
+                _copied.Add((file.Source, target, file.IsNote));
+            }
+        }
+
+        private void MakeFolder(string directory)
+        {
+            if (Directory.Exists(directory)) return;
+            // Each folder that is new, top one first, so Undo can take them away again
+            var missing = new List<string>();
+            for (var dir = directory; dir is not null && !Directory.Exists(dir); dir = Path.GetDirectoryName(dir)) missing.Add(dir);
+            Directory.CreateDirectory(directory);
+            missing.Reverse();
+            _madeFolders.AddRange(missing);
+        }
+
+        private static bool SameBytes(string a, string b)
+        {
+            if (new FileInfo(a).Length != new FileInfo(b).Length) return false;
+            using var first = File.OpenRead(a);
+            using var second = File.OpenRead(b);
+            return System.Security.Cryptography.SHA256.HashData(first).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(second));
+        }
+
+        /// <summary>Takes back the copies, so the new folder is as it was. The originals were never touched.</summary>
+        public void Undo()
+        {
+            foreach (var (_, copy, _) in _copied) TryDelete(() => File.Delete(copy));
+            foreach (var folder in Enumerable.Reverse(_madeFolders))
+                TryDelete(() => { if (!Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); });
+            _copied.Clear();
+        }
+
+        /// <summary>
+        /// Removes the originals once the app uses the new folder, and the folders left with nothing of worth.
+        /// An original that cannot be removed stays as a second copy in the old folder, which harms nothing.
+        /// </summary>
+        public RelocationResult RemoveSources()
+        {
+            foreach (var (source, _, _) in _copied) TryDelete(() => AtomicFile.WithRetry(() => File.Delete(source), AtomicFile.BriefRetries));
+            foreach (var source in _superseded) TryDelete(() => File.Delete(source));
+            // Deepest first, so a folder is looked at after the folders inside it
+            foreach (var folder in _sourceFolders.OrderByDescending(f => f.Length))
+            {
+                TryDelete(() =>
+                {
+                    if (Directory.EnumerateFileSystemEntries(folder).All(e => Clutter.Contains(Path.GetFileName(e))))
+                        Directory.Delete(folder, recursive: true);
+                });
+            }
+            return new RelocationResult(_copied.Count(c => c.IsNote), _copied.Count(c => !c.IsNote), _leftBehind);
+        }
+
+        private static void TryDelete(Action delete)
+        {
+            try
+            {
+                delete();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Left where it is
+            }
+        }
     }
 
     private static bool IsInside(string child, string parent)
     {
         var prefix = parent.EndsWith(Path.DirectorySeparatorChar) ? parent : parent + Path.DirectorySeparatorChar;
         return child.StartsWith(prefix, PathComparison);
-    }
-
-    /// <summary>Moves notes and metadata recursively, keeping the layout. Clashing notes get a numeric suffix; metadata already at the destination wins.</summary>
-    private static int MoveContents(string sourceDir, string destDir)
-    {
-        if (!Directory.Exists(sourceDir)) return 0;
-        Directory.CreateDirectory(destDir);
-        var moved = 0;
-        foreach (var dir in Directory.EnumerateDirectories(sourceDir).ToList())
-            moved += MoveContents(dir, Path.Combine(destDir, Path.GetFileName(dir)));
-        foreach (var file in Directory.EnumerateFiles(sourceDir).ToList())
-        {
-            var name = Path.GetFileName(file);
-            if (name == MetadataFileName)
-            {
-                var target = Path.Combine(destDir, name);
-                if (!File.Exists(target)) File.Move(file, target);
-            }
-            else if (name.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
-            {
-                File.Move(file, UniqueDestination(name, destDir));
-                moved++;
-            }
-        }
-        // Remove the source folder if only system clutter is left
-        string[] clutter = [".DS_Store", "desktop.ini", "Thumbs.db"];
-        if (Directory.EnumerateFileSystemEntries(sourceDir).All(e => clutter.Contains(Path.GetFileName(e))))
-            Directory.Delete(sourceDir, recursive: true);
-        return moved;
     }
 
     private static string UniqueDestination(string fileName, string directory)

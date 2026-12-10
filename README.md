@@ -56,7 +56,7 @@ Go to the [latest release](https://github.com/and/scattered-notes/releases/lates
 
 **First launch**
 - The Dashboard opens first. Press `Ctrl + Alt + N` in any app to capture a note, and `Ctrl + Alt + F` to search all notes. Both can be changed in **Settings**.
-- Notes are saved in `Documents\ScatteredNotes`. To use the same notes as on a Mac, choose **Settings → Notes folder → Choose Folder…** and pick the folder the Mac uses. For iCloud Drive, install iCloud for Windows and pick `iCloud Drive\Scattered Notes`.
+- Notes are saved in `Documents\ScatteredNotes`. To use the same notes as on a Mac, choose **Settings → Notes folder → Choose Folder…** and pick the folder the Mac uses. For iCloud Drive, install iCloud for Windows and pick `iCloud Drive\Scattered Notes`. The app then asks whether to move the notes you have into that folder or to use the folder as it is; choose **Use Without Moving** when it already holds your notes.
 - Closing the window keeps the app running in the notification area (the system tray), so the shortcuts keep working. Use **Quit Scattered Notes** in its menu to stop it. **Settings → Startup** starts it when you sign in.
 
 **Updating:** from version 1.1.1 the app checks GitHub once a day and, when a new version is out, shows what changed and asks before installing. **Install and Restart** replaces the exe in place. Before it does, the app checks the download against the size and checksum GitHub holds for it and makes sure the new version starts on your PC; if not, the version you have is kept. You can also choose **Check for Updates…** in the tray menu, and turn automatic checks off in **Settings → Updates**.
@@ -80,7 +80,7 @@ To build it from source instead, install the .NET 10 SDK (`curl -sSL https://dot
 
 **First launch**
 - The Dashboard opens first. Press `Ctrl + Alt + N` anywhere to capture a note, and `Ctrl + Alt + F` to search all notes. Ubuntu doesn't let apps take over keys, so the app adds both as GNOME custom shortcuts, listed in **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**. They also start the app if it isn't running. Change them in the app's **Settings**. On desktops other than GNOME, bind any key to `~/.local/share/scattered-notes/ScatteredNotes --quick-capture` (or `--search`).
-- Notes are saved in `~/Documents/ScatteredNotes`. To share notes with a Mac or PC, choose **Settings → Notes folder → Choose Folder…** and pick a folder a sync app (for example Syncthing, Dropbox or Nextcloud) keeps in step.
+- Notes are saved in `~/Documents/ScatteredNotes`. To share notes with a Mac or PC, choose **Settings → Notes folder → Choose Folder…** and pick a folder a sync app (for example Syncthing, Dropbox or Nextcloud) keeps in step. The app then asks whether to move the notes you have into that folder or to use the folder as it is.
 - Closing the window keeps the app running in the top bar, so the shortcuts open it straight away. Use **Quit Scattered Notes** in its menu to stop it. **Settings → Startup** starts it when you sign in.
 
 **Updating:** install the new version's .deb, or run the new version's `install.sh`. With a clone, run `scripts/install-linux.sh` again after `git pull`. The app doesn't update itself on Linux yet.

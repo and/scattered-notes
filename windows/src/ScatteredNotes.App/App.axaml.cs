@@ -39,6 +39,7 @@ public partial class App : Application
             _unsavedDirectory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "Unsaved");
             _state = new AppState(settings, store) { ShowMainWindow = ShowMain, Quit = Quit };
             _main = new MainWindow(_state);
+            _state.FlushEditor = _main.FlushEditor;
             _ = LoadNotesAsync(store, Arg("--open-note"));
 
             // A note that could not be written is tried again until it is on disk

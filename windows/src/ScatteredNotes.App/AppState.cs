@@ -66,6 +66,9 @@ public sealed class AppState
     /// <summary>Brings the main window forward; set by the app.</summary>
     public Action? ShowMainWindow { get; set; }
 
+    /// <summary>Writes the open note's unsaved text now; set by the app.</summary>
+    public Action? FlushEditor { get; set; }
+
     /// <summary>Saves and quits the app (Ctrl+Q); set by the app.</summary>
     public Action? Quit { get; set; }
 
