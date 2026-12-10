@@ -65,7 +65,7 @@ public enum AgendaExtractor {
 
         for (index, rawLine) in lines.enumerated() {
             let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
+            guard !trimmed.isEmpty, !isHeading(trimmed) else { continue }
 
             let checklist = checklistState(of: trimmed)
             let marks = markers(in: trimmed, calendar: calendar)
@@ -273,7 +273,7 @@ public enum AgendaExtractor {
         var known: [String: [(due: Date?, done: Date?, ticked: Bool?)]] = [:]
         for raw in (previous ?? "").components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            guard !line.isEmpty, !isHeading(line) else { continue }
             let marks = markers(in: line, calendar: calendar)
             known[displayText(for: line), default: []].append((marks.due, marks.done, checklistState(of: line)))
         }
@@ -282,7 +282,7 @@ public enum AgendaExtractor {
         var previousDate: Date?
         for index in lines.indices {
             let line = lines[index].trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+            guard !line.isEmpty, !isHeading(line) else { continue }
             let key = displayText(for: line)
             guard !key.isEmpty else { continue }
             let old = known[key]?.isEmpty == false ? known[key]?.removeFirst() : nil
@@ -370,6 +370,15 @@ public enum AgendaExtractor {
         lines[lineIndex] = series + " 🔁 " + rule.text + marker("📅", newStart, calendar: calendar)
         lines.insert(record, at: lineIndex + 1)
         return lines.joined(separator: "\n")
+    }
+
+    /// Whether a line, without the spaces before it, is a Markdown heading: one to six `#` and then a
+    /// space, or nothing more. `#home fix the chair` starts with a tag and is a line like any other.
+    static func isHeading(_ line: String) -> Bool {
+        let marks = line.prefix { $0 == "#" }
+        guard (1...6).contains(marks.count) else { return false }
+        let rest = line.dropFirst(marks.count)
+        return rest.isEmpty || rest.first == " " || rest.first == "\t"
     }
 
     /// nil when the line is not a checklist item, otherwise whether it is checked.

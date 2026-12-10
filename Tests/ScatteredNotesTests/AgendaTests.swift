@@ -209,6 +209,20 @@ final class AgendaTests: XCTestCase {
                                        now: now ?? monday, calendar: calendar)
     }
 
+    func testALineThatStartsWithATagIsNotAHeading() {
+        XCTAssertTrue(AgendaExtractor.isHeading("# Plans"))
+        XCTAssertTrue(AgendaExtractor.isHeading("###\tPlans"))
+        XCTAssertTrue(AgendaExtractor.isHeading("##"))
+        XCTAssertFalse(AgendaExtractor.isHeading("#home fix the chair"))
+        XCTAssertFalse(AgendaExtractor.isHeading("#1 priority"))
+        XCTAssertFalse(AgendaExtractor.isHeading("####### seven"))
+
+        XCTAssertEqual(resolve("#home call the plumber tomorrow\n# Heading tomorrow"),
+                       "#home call the plumber tomorrow 📅 2026-10-27\n# Heading tomorrow")
+        let note = Note(title: "Home", content: "#home call the plumber tomorrow 📅 2026-10-27\n# Heading 📅 2026-10-27")
+        XCTAssertEqual(AgendaExtractor.items(from: note, calendar: calendar, now: monday).map(\.date), [day(10, 27)])
+    }
+
     func testATickIsDatedTheDayItIsMadeNotTheDayOfTheLastSave() {
         // Saved on Monday 26 Oct with both to-dos open; one is ticked on Thursday 29 Oct
         let previous = "- [ ] Pay rent\n- [x] Send form\n- [ ] Call bank"

@@ -212,7 +212,7 @@ extension Note {
     private static func completingPlainLine(_ line: String) -> String? {
         let indent = String(line.prefix { $0 == " " || $0 == "\t" })
         var body = String(line.dropFirst(indent.count))
-        guard !body.trimmingCharacters(in: .whitespaces).isEmpty, !body.hasPrefix("#") else { return nil }
+        guard !body.trimmingCharacters(in: .whitespaces).isEmpty, !AgendaExtractor.isHeading(body) else { return nil }
         for bullet in ["- ", "* ", "+ "] where body.hasPrefix(bullet) {
             body = String(body.dropFirst(bullet.count))
             break
