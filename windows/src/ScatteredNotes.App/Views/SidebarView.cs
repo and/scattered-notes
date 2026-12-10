@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using FluentIcons.Common;
 using ScatteredNotes.Core.Models;
+using ScatteredNotes.Core.Storage;
 
 namespace ScatteredNotes.App.Views;
 
@@ -226,10 +227,21 @@ internal sealed class SidebarView : UserControl
     {
         if (TopLevel.GetTopLevel(this) is not Window window || item.Name is null) return;
         var notes = _state.Store.Notes.Count(item.Includes);
-        var message = notes == 0
-            ? $"\"{item.Name}\" will be removed."
-            : $"\"{item.Name}\" and its {notes} note{(notes == 1 ? "" : "s")} will be deleted from disk.";
-        if (!await Dialogs.ConfirmAsync(window, "Delete Project?", message, "Delete")) return;
-        _state.Store.DeleteProject(item.Name);
+        // Everything in the project's folder goes with it, so everything is counted
+        var others = _state.Store.OtherFilesInProject(item.Name);
+        var toTrash = _state.Store.MoveToTrash is not null;
+        var what = $"\"{item.Name}\""
+            + (notes > 0 ? $"{(others > 0 ? "," : " and")} its {notes} note{(notes == 1 ? "" : "s")}" : "")
+            + (others > 0 ? $" and {others} other file{(others == 1 ? "" : "s")} in its folder" : "");
+        var message = toTrash
+            ? $"{what} will be moved to the {Trash.Name}. You can bring {(notes + others == 0 ? "it" : "them")} back from there."
+            : notes + others == 0 ? $"{what} will be removed." : $"{what} will be deleted from disk.";
+        if (!await Dialogs.ConfirmAsync(window, "Delete Project?", message, toTrash ? $"Move to {Trash.Name}" : "Delete")) return;
+        // What is typed in a note of the project is written before its file goes
+        _state.FlushEditor?.Invoke();
+        if (_state.Store.TryDeleteProject(item.Name) != NoteStore.DeleteOutcome.TrashUnavailable) return;
+        if (await Dialogs.ConfirmAsync(window, $"Couldn't use the {Trash.Name}",
+                $"{what} could not be moved to the {Trash.Name}. Delete for good? This cannot be undone.", "Delete for Good"))
+            _state.Store.TryDeleteProject(item.Name, permanently: true);
     }
 }

@@ -115,6 +115,8 @@ The Mac rules carry over, plus Windows behaviours:
 - **Folder not there.** A notes folder that cannot be read (a drive or share not connected, no permission)
   gives a message, not a crash. The app keeps the notes it had on screen, reads the folder again every few
   seconds, and Settings can point it at another folder. One unreadable note does not hide the others.
+- **Deleting.** A deleted note or project goes to the Recycle Bin (Windows) or the Trash (Linux), where it
+  can be brought back. When that cannot be used, as on a network drive, the app asks before deleting for good.
 - **Quit and shutdown.** Flush pending edits on window close, app exit, and Windows shutdown or sign-out.
 - **Sync conflicts.** Each note carries its own agenda markers, so a conflict is a conflict of one note file,
   not of a file shared by every note.

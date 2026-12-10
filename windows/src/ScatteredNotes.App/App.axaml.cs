@@ -35,7 +35,7 @@ public partial class App : Application
             var settingsPath = Arg("--settings") ?? AppSettings.DefaultSettingsPath;
             var settings = new AppSettings(settingsPath, Arg("--notes-folder"));
             // The window shows first and the notes are read after, off the UI thread (see LoadNotesAsync)
-            var store = new NoteStore(settings, loadNow: false);
+            var store = new NoteStore(settings, loadNow: false) { MoveToTrash = Trash.ForThisSystem };
             _unsavedDirectory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "Unsaved");
             _state = new AppState(settings, store) { ShowMainWindow = ShowMain, Quit = Quit };
             _main = new MainWindow(_state);

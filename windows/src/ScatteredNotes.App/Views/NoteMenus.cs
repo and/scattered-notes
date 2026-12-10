@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia.Controls;
 using FluentIcons.Common;
 using ScatteredNotes.Core.Models;
+using ScatteredNotes.Core.Storage;
 
 namespace ScatteredNotes.App.Views;
 
@@ -64,11 +65,27 @@ internal static class NoteMenus
     public static async Task ConfirmDeleteAsync(AppState state, Note note, Window? owner)
     {
         if (owner is null) return;
+        var toTrash = state.Store.MoveToTrash is not null;
         var confirmed = await Dialogs.ConfirmAsync(owner, "Delete Note?",
-            $"Are you sure you want to delete \"{note.DisplayTitle}\"? This will remove the file from disk.", "Delete");
+            toTrash
+                ? $"\"{note.DisplayTitle}\" will be moved to the {Trash.Name}. You can bring it back from there."
+                : $"Are you sure you want to delete \"{note.DisplayTitle}\"? This will remove the file from disk.",
+            toTrash ? $"Move to {Trash.Name}" : "Delete");
         if (!confirmed) return;
-        if (state.SelectedNote?.Id == note.Id) state.SelectNote(null);
-        state.Store.Delete(note);
+        var wasOpen = state.SelectedNote?.Id == note.Id;
+        // The editor writes what is typed when it closes, so it closes before the file goes
+        if (wasOpen) state.SelectNote(null);
+        var outcome = state.Store.Delete(note);
+        if (outcome == NoteStore.DeleteOutcome.TrashUnavailable)
+        {
+            // The trash did not take it (a network drive, say). Nothing is gone; deleting for good is asked for
+            if (await Dialogs.ConfirmAsync(owner, $"Couldn't use the {Trash.Name}",
+                    $"\"{note.DisplayTitle}\" could not be moved to the {Trash.Name}. Delete it for good? This cannot be undone.", "Delete for Good"))
+                outcome = state.Store.Delete(note, permanently: true);
+        }
+        if (wasOpen && outcome is NoteStore.DeleteOutcome.TrashUnavailable or NoteStore.DeleteOutcome.Failed &&
+            state.Store.Notes.FirstOrDefault(n => n.Id == note.Id) is { } kept)
+            state.SelectNote(kept);
     }
 
     public static void RevealFile(string path)
