@@ -16,6 +16,8 @@ data class FileEntry(val name: String, val modified: Instant?, val size: Long)
  */
 interface NoteFolder {
     val name: String
+    /** Whether [write] leaves the old file or the new one when it is cut off, never an empty or half one */
+    val writesAtomically: Boolean get() = false
     /** The folders and files here. Both throw [IOException] when the folder cannot be listed, e.g. it is gone. */
     fun folders(): List<NoteFolder>
     fun files(): List<FileEntry>
@@ -32,6 +34,7 @@ interface NoteFolder {
 
 class LocalFolder(private val dir: File) : NoteFolder {
     override val name: String get() = dir.name
+    override val writesAtomically: Boolean get() = true
 
     override fun folders(): List<NoteFolder> =
         dir.listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") }?.map { LocalFolder(it) } ?: emptyList()
