@@ -146,7 +146,7 @@ public sealed class NoteStore : IDisposable
     /// Top-level folders of the notes folder that hold notes but aren't the app's own, as an Obsidian vault has.
     /// Each shows as a project of the same name and its notes stay where they are.
     /// </summary>
-    private HashSet<string> _looseFolders = new(StringComparer.FromComparison(PathComparison));
+    private HashSet<string> _looseFolders = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Creates only the notes folder. Inbox/ and Projects/ are made when a note or project first needs them, so
@@ -276,7 +276,7 @@ public sealed class NoteStore : IDisposable
             projects.Concat(loose.Where(l => !projects.Any(p => string.Equals(p.Name, l.Name, StringComparison.OrdinalIgnoreCase))))
                 .OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList(),
-            loose.Select(p => p.Name).ToHashSet(StringComparer.FromComparison(PathComparison)),
+            loose.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase),
             shown, files, Directory.Exists(areasPath));
     }
 
@@ -980,6 +980,9 @@ public sealed class NoteStore : IDisposable
     {
         var folder = FileNames.SanitizeFolderName(name);
         if (folder.Length == 0) return null;
+        // "work" beside "Work" can exist on Linux only. Windows and the Mac, and the tools that sync to them,
+        // see one folder there, so a name already used in another spelling means that folder
+        folder = ExistingSpelling(parent, folder, lookFirst: true) ?? folder;
         var dir = Path.Combine(parent, folder);
         Directory.CreateDirectory(dir);
         if (!string.IsNullOrEmpty(icon))
@@ -1279,14 +1282,54 @@ public sealed class NoteStore : IDisposable
     private static string UniqueDestination(string fileName, string directory)
     {
         var candidate = Path.Combine(directory, fileName);
-        if (!File.Exists(candidate)) return candidate;
+        if (!IsTaken(candidate)) return candidate;
         var stem = Path.GetFileNameWithoutExtension(fileName);
         var ext = Path.GetExtension(fileName);
         for (var index = 2; ; index++)
         {
             var next = Path.Combine(directory, $"{stem}_{index}{ext}");
-            if (!File.Exists(next)) return next;
+            if (!IsTaken(next)) return next;
         }
+    }
+
+    /// <summary>
+    /// The name a folder called <paramref name="name"/> already has in <paramref name="parent"/>, whatever its
+    /// capital letters, or null when there is none. The exact spelling wins when Linux holds both.
+    /// </summary>
+    /// <param name="lookFirst">
+    /// Look at the names in the folder even when <paramref name="name"/> opens one: on Windows and the Mac
+    /// "work" opens "Work", and the caller wants to know it is spelled "Work".
+    /// </param>
+    internal static string? ExistingSpelling(string parent, string name, bool lookFirst = false)
+    {
+        var exact = Directory.Exists(Path.Combine(parent, name));
+        if (exact && !lookFirst) return name;
+        if (!Directory.Exists(parent)) return null;
+        string? other = null;
+        foreach (var dir in Directory.EnumerateDirectories(parent))
+        {
+            var found = Path.GetFileName(dir);
+            if (string.Equals(found, name, StringComparison.Ordinal)) return found;
+            if (other is null && string.Equals(found, name, StringComparison.OrdinalIgnoreCase)) other = found;
+        }
+        return other ?? (exact ? name : null);
+    }
+
+    /// <summary>
+    /// Whether a file of this name is there, in any spelling of capital letters, other than
+    /// <paramref name="own"/>. Linux lets "Idea.md" and "idea.md" lie side by side; on Windows and the Mac they
+    /// are one file, so a sync of such a folder loses one of them or makes a conflict copy.
+    /// </summary>
+    internal static bool IsTaken(string path, string? own = null)
+    {
+        if (File.Exists(path) && !SamePath(path, own)) return true;
+        // Where the system itself ignores case, the check above has seen every spelling
+        if (PathComparison != StringComparison.Ordinal) return false;
+        var directory = Path.GetDirectoryName(path);
+        if (directory is null || !Directory.Exists(directory)) return false;
+        var name = Path.GetFileName(path);
+        return Directory.EnumerateFiles(directory)
+            .Any(file => string.Equals(Path.GetFileName(file), name, StringComparison.OrdinalIgnoreCase) && !SamePath(file, own));
     }
 
     // MARK: File watching
@@ -1463,13 +1506,15 @@ public sealed class NoteStore : IDisposable
     private string TargetDirectory(CategoryType category, string? targetName)
     {
         var name = string.IsNullOrWhiteSpace(targetName) ? "General" : targetName.Trim();
+        // A note that names its project "work" belongs in the folder "Work" when that is the one there: a second
+        // folder differing only in capital letters is one folder on Windows and the Mac
         return category switch
         {
             // A note moved into a loose folder's project goes into that folder, unless Projects/ has one too
-            CategoryType.Project when _looseFolders.Contains(name) && !Directory.Exists(Path.Combine(ProjectsPath, name)) =>
-                Path.Combine(RootPath, name),
-            CategoryType.Project => Path.Combine(ProjectsPath, name),
-            CategoryType.Area => Path.Combine(AreasPath, name),
+            CategoryType.Project when ExistingSpelling(ProjectsPath, name) is null && _looseFolders.Contains(name) =>
+                Path.Combine(RootPath, ExistingSpelling(RootPath, name) ?? name),
+            CategoryType.Project => Path.Combine(ProjectsPath, ExistingSpelling(ProjectsPath, name) ?? name),
+            CategoryType.Area => Path.Combine(AreasPath, ExistingSpelling(AreasPath, name) ?? name),
             _ => InboxPath,
         };
     }
@@ -1483,7 +1528,7 @@ public sealed class NoteStore : IDisposable
         foreach (var suffix in new[] { 0, 6, 36 })
         {
             var candidate = Path.Combine(directory, FileNames.NoteFileName(note, suffix));
-            if (!File.Exists(candidate) || SamePath(candidate, note.FilePath)) return candidate;
+            if (!IsTaken(candidate, own: note.FilePath)) return candidate;
         }
         throw new IOException($"A file named after note {note.IdString} already exists in {directory}.");
     }
