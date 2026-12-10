@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using FluentIcons.Common;
+using ScatteredNotes.Core.Storage;
 
 namespace ScatteredNotes.App.Views;
 
@@ -26,10 +27,13 @@ internal sealed class MainWindow : Window
     {
         _state = state;
         Title = "Scattered Notes";
-        Width = 1200;
-        Height = 760;
-        MinWidth = 720;
-        MinHeight = 420;
+        // As the person left it. Made to fit the screen once the window knows which screen it is on
+        var layout = (state.Settings.WindowLayout ?? WindowLayout.Default).Fitted(double.MaxValue, double.MaxValue);
+        Width = _normalSize.Width = layout.Width;
+        Height = _normalSize.Height = layout.Height;
+        _listWidth = layout.ListWidth;
+        MinWidth = WindowLayout.MinWidth;
+        MinHeight = WindowLayout.MinHeight;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Icon = new WindowIcon(Avalonia.Platform.AssetLoader.Open(new Uri("avares://ScatteredNotes/Assets/AppIcon.ico")));
         // Mica on Windows 11, plain background elsewhere
@@ -38,6 +42,8 @@ internal sealed class MainWindow : Window
         var sidebar = _sidebar = new SidebarView(state);
         _list = new NoteListView(state);
         _grid = new Grid { ColumnDefinitions = new ColumnDefinitions("230,1,300,1,*") };
+        _grid.ColumnDefinitions[0].Width = new GridLength(layout.SidebarWidth);
+        _grid.ColumnDefinitions[2].Width = new GridLength(layout.ListWidth);
         Grid.SetColumn(sidebar, 0);
         Grid.SetColumn(_list, 2);
         Grid.SetColumn(_detail, 4);
@@ -76,8 +82,15 @@ internal sealed class MainWindow : Window
 
         KeyDown += OnKeyDown;
 
+        Opened += (_, _) => FitToScreen(layout.Maximized);
+        // The size to come back to is the one the window had when it was not maximized
+        this.GetObservable(ClientSizeProperty).Subscribe(new Avalonia.Reactive.AnonymousObserver<Size>(size =>
+        {
+            if (WindowState == WindowState.Normal && size.Width > 0 && size.Height > 0) (_normalSize.Width, _normalSize.Height) = (size.Width, size.Height);
+        }));
         Closing += (_, e) =>
         {
+            RememberLayout();
             if (AllowClose) return;
             // Hide rather than close so the window comes back as it was
             e.Cancel = true;
@@ -137,12 +150,57 @@ internal sealed class MainWindow : Window
         Activate();
     }
 
+    private (double Width, double Height) _normalSize;
+    /// <summary>The note list's width as the person dragged it; the Dashboard hides the list, and it comes back this wide.</summary>
+    private double _listWidth;
+
+    /// <summary>
+    /// A window larger than the screen it opens on is made to fit: the default size is more than a small laptop
+    /// at 125% scaling has, and a saved size may come from a larger monitor.
+    /// </summary>
+    private void FitToScreen(bool maximized)
+    {
+        if (Screens.ScreenFromWindow(this) is { } screen && screen.Scaling > 0)
+        {
+            var fitted = new WindowLayout { Width = Width, Height = Height }
+                .Fitted(screen.WorkingArea.Width / screen.Scaling, screen.WorkingArea.Height / screen.Scaling);
+            if (fitted.Width < Width || fitted.Height < Height)
+            {
+                Width = fitted.Width;
+                Height = fitted.Height;
+                // Centred again, since it was placed for the larger size
+                Position = new PixelPoint(
+                    screen.WorkingArea.X + (int)Math.Max(0, (screen.WorkingArea.Width - fitted.Width * screen.Scaling) / 2),
+                    screen.WorkingArea.Y + (int)Math.Max(0, (screen.WorkingArea.Height - fitted.Height * screen.Scaling) / 2));
+            }
+        }
+        if (maximized) WindowState = WindowState.Maximized;
+    }
+
+    /// <summary>Keeps the window's size and column widths in the settings, for the next start.</summary>
+    private void RememberLayout()
+    {
+        if (_list.IsVisible && _grid.ColumnDefinitions[2].ActualWidth > 0) _listWidth = _grid.ColumnDefinitions[2].ActualWidth;
+        var sidebar = _grid.ColumnDefinitions[0].ActualWidth;
+        _state.Settings.WindowLayout = new WindowLayout
+        {
+            Width = _normalSize.Width,
+            Height = _normalSize.Height,
+            // Minimized is not a way to come back
+            Maximized = WindowState is WindowState.Maximized or WindowState.FullScreen,
+            SidebarWidth = sidebar > 0 ? sidebar : WindowLayout.Default.SidebarWidth,
+            ListWidth = _listWidth,
+        }.Fitted(double.MaxValue, double.MaxValue);
+    }
+
     private void ApplySelectionLayout()
     {
         var onDashboard = _state.Selection.Kind == SidebarKind.Dashboard;
+        // The width the person dragged the list to is kept, also while the Dashboard hides the list
+        if (_list.IsVisible && _grid.ColumnDefinitions[2].ActualWidth > 0) _listWidth = _grid.ColumnDefinitions[2].ActualWidth;
         _list.IsVisible = !onDashboard;
         _listSplitter.IsVisible = !onDashboard;
-        _grid.ColumnDefinitions[2].Width = onDashboard ? new GridLength(0) : new GridLength(300);
+        _grid.ColumnDefinitions[2].Width = onDashboard ? new GridLength(0) : new GridLength(_listWidth);
         _grid.ColumnDefinitions[3].Width = onDashboard ? new GridLength(0) : new GridLength(1);
         Title = WindowTitle();
         UpdateDetail();
