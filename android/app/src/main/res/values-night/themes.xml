@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- With the phone in dark mode the window is dark from the first moment, not white until the app has drawn -->
+    <style name="Theme.ScatteredNotes" parent="android:Theme.Material.NoActionBar" />
+</resources>

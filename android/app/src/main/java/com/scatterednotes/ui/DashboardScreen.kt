@@ -20,14 +20,19 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,11 +73,14 @@ fun DashboardScreen(
     var completedExpanded by rememberSaveable { mutableStateOf(false) }
 
     Box(modifier.fillMaxSize()) {
-        PullToRefreshBox(isRefreshing = false, onRefresh = model::reload) {
+        val refreshing by model.refreshing.collectAsState()
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = model::refresh) {
             LazyColumn(contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Text("Dashboard", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
                 }
+                // A large folder takes a while to read the first time; an empty page would look like no notes
+                if (!state.loaded) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 24.dp)) }
                 if (!dashboard.isEmpty) item { Counters(dashboard) }
                 if (state.loaded && dashboard.isEmpty) {
                     item {
@@ -108,11 +116,14 @@ fun DashboardScreen(
                             (if (completedExpanded) "▾ " else "▸ ") + "Completed (${dashboard.completed.size})",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
+                            // Tall enough for a finger: 48dp
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { completedExpanded = !completedExpanded }
+                                .clickable(role = Role.Button) { completedExpanded = !completedExpanded }
                                 .semantics { stateDescription = if (completedExpanded) "expanded" else "collapsed" }
-                                .padding(top = 12.dp, start = 4.dp, bottom = 4.dp),
+                                .heightIn(min = 48.dp)
+                                .wrapContentHeight(Alignment.CenterVertically)
+                                .padding(start = 4.dp),
                         )
                     }
                     if (completedExpanded) {
@@ -199,7 +210,12 @@ private fun AgendaRow(item: AgendaItem, caption: String, onToggle: () -> Unit, o
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(end = 16.dp, top = 4.dp, bottom = 4.dp)) {
             if (item.isTodo) {
-                Checkbox(checked = item.isDone, onCheckedChange = { onToggle() })
+                // Named by its to-do, so a screen reader says which box this is
+                Checkbox(
+                    checked = item.isDone,
+                    onCheckedChange = { onToggle() },
+                    modifier = Modifier.semantics { contentDescription = item.text },
+                )
             } else {
                 Icon(
                     Icons.Outlined.Event,

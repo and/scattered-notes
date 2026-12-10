@@ -20,6 +20,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -27,6 +28,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +75,8 @@ fun NotesScreen(model: AppViewModel, state: NotesState, onOpenNote: (UUID) -> Un
     }
 
     Box(modifier.fillMaxSize()) {
-        PullToRefreshBox(isRefreshing = false, onRefresh = model::reload) {
+        val refreshing by model.refreshing.collectAsState()
+        PullToRefreshBox(isRefreshing = refreshing, onRefresh = model::refresh) {
             LazyColumn(contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item {
                     Text("Notes", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
@@ -88,6 +91,7 @@ fun NotesScreen(model: AppViewModel, state: NotesState, onOpenNote: (UUID) -> Un
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                if (!state.loaded) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 24.dp)) }
                 if (state.loaded && searched && results.isEmpty()) {
                     item {
                         Text(

@@ -16,6 +16,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -24,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -47,13 +49,22 @@ fun CaptureSheet(model: AppViewModel, state: NotesState, initialText: String, on
     var choosing by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val inlineProject = projectNamed(text, state.projects)
+    var saving by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    // Something written here goes away only with Cancel or Save: a swipe down, a tap beside the sheet or Back
+    // must not throw it away
+    val written by rememberUpdatedState(text.isNotBlank())
+    val sheet = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden || !written },
+    )
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Quick Capture", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
                 value = text,
-                onValueChange = { text = it },
+                onValueChange = { text = it; failed = false },
                 placeholder = { Text("Lines like \"call the bank tomorrow\" or \"- [ ] renew passport\" show up on the Dashboard. +project files it in a project, #tag tags it, @name mentions a person.") },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).focusRequester(focus),
@@ -77,17 +88,29 @@ fun CaptureSheet(model: AppViewModel, state: NotesState, initialText: String, on
                     }
                 }
             }
+            if (failed) {
+                Text(
+                    "The note couldn't be saved. Check the notes folder in Settings, then try again.",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Button(
-                    enabled = text.isNotBlank(),
+                    enabled = text.isNotBlank() && !saving,
                     onClick = {
                         // The +project mark only says where the note goes, so it is taken out of the text
                         val trimmed = withoutProjectMark(text).trim().ifEmpty { text.trim() }
                         val project = inlineProject ?: destination?.name
                         val tags = Mentions.names(Mentions.Kind.TAG, trimmed)
-                        model.capture(trimmed, if (project == null) CategoryType.INBOX else CategoryType.PROJECT, project, tags)
-                        onDismiss()
+                        saving = true
+                        failed = false
+                        // The sheet closes once the note is in the folder; if it is not, the text stays here
+                        model.capture(trimmed, if (project == null) CategoryType.INBOX else CategoryType.PROJECT, project, tags) { saved ->
+                            saving = false
+                            if (saved) onDismiss() else failed = true
+                        }
                     },
                 ) { Text("Save") }
             }
