@@ -38,6 +38,15 @@ struct DashboardScreen: View {
                     .listRowInsets(EdgeInsets())
                 }
 
+                // Items of notes that are not on this iPhone yet are missing from the lists below
+                if storage.notesWaitingForICloud > 0 {
+                    let count = storage.notesWaitingForICloud
+                    Label("Getting \(count) note\(count == 1 ? "" : "s") from iCloud…", systemImage: "icloud.and.arrow.down")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                }
+
                 if let filter, snapshot.count(for: filter) == 0, !snapshot.isEmpty {
                     ContentUnavailableView(filter.emptyText, systemImage: "checkmark.circle")
                         .listRowBackground(Color.clear)
@@ -292,9 +301,16 @@ struct AgendaRow: View {
                     Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(item.isDone ? .green : .secondary)
                         .imageScale(.large)
+                        // The circle is drawn as before; the place to tap is 44 points, the smallest
+                        // a finger hits without trying, and takes up the gap to the text
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(item.isDone ? "Mark as not done" : "Mark as done")
+                .padding(.leading, -10)
+                .padding(.trailing, -10)
+                .padding(.vertical, -6)
+                .accessibilityLabel(item.isDone ? "Mark \(item.text) as not done" : "Mark \(item.text) as done")
             } else {
                 Image(systemName: "calendar")
                     .foregroundStyle(.secondary)
