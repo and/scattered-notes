@@ -47,19 +47,55 @@ public struct NoteLinkIndex: Sendable {
     private let byFullTitle: [String: [UUID]]
     private let linksBySource: [UUID: [NoteLink]]
     private let backlinksByTarget: [UUID: [UUID]]
+    /// Each note's title as it is looked for, to tell whether another set of notes has the same titles
+    private let titleKeys: [UUID: String]
 
-    public init(notes: [Note]) {
+    /// `previous` is the index of the notes as they were before. Saving a note changes one text and, most
+    /// times, no title: then every other note's links are still right and are taken over, and only the
+    /// changed text is read again. Reading every text again took over a second with thousands of notes.
+    public init(notes: [Note], reusing previous: NoteLinkIndex? = nil) {
         var byID: [UUID: Note] = [:]
         var trie = [Node()]
         var full: [String: [UUID]] = [:]
+        var titleKeys: [UUID: String] = [:]
         for note in notes {
             byID[note.id] = note
+            // The title's words are the same while the title and, for a note named by its first line, the text are
+            if let old = previous?.notes[note.id], old.title == note.title, old.content == note.content {
+                if let key = previous?.titleKeys[note.id] { titleKeys[note.id] = key }
+                continue
+            }
             let title = note.displayTitle
             // A note with no title and no text has nothing to be found by
             guard title != "Untitled Note" else { continue }
             let words = Self.words(in: title).map(\.folded)
             guard !words.isEmpty else { continue }
-            full[words.joined(separator: " "), default: []].append(note.id)
+            titleKeys[note.id] = words.joined(separator: " ")
+        }
+        let sameTitles = previous != nil && previous?.titleKeys == titleKeys
+        if let previous, sameTitles {
+            self.notes = byID
+            self.trie = previous.trie
+            self.byFullTitle = previous.byFullTitle
+            self.titleKeys = titleKeys
+            var links: [UUID: [NoteLink]] = [:]
+            let draft = NoteLinkIndex(notes: byID, trie: previous.trie, byFullTitle: previous.byFullTitle)
+            for note in notes {
+                if previous.notes[note.id]?.content == note.content, let known = previous.linksBySource[note.id] {
+                    links[note.id] = known
+                } else {
+                    links[note.id] = draft.scan(note.content, from: note.id)
+                }
+            }
+            self.linksBySource = links
+            self.backlinksByTarget = Self.backlinks(of: links, notes: byID)
+            return
+        }
+        // A title changed, or there is nothing to take over: build the table of titles and read every text
+        for note in notes {
+            guard let key = titleKeys[note.id] else { continue }
+            let words = key.split(separator: " ").map(String.init)
+            full[key, default: []].append(note.id)
             let characters = words.reduce(0) { $0 + $1.count }
             if characters >= 3, words.count <= Self.longestTitleWords {
                 var at = 0
@@ -78,20 +114,26 @@ public struct NoteLinkIndex: Sendable {
         self.notes = byID
         self.trie = trie
         self.byFullTitle = full
+        self.titleKeys = titleKeys
 
         var links: [UUID: [NoteLink]] = [:]
-        var backlinks: [UUID: Set<UUID>] = [:]
         let draft = NoteLinkIndex(notes: byID, trie: trie, byFullTitle: full)
         for note in notes {
-            let found = draft.scan(note.content, from: note.id)
-            links[note.id] = found
-            for link in found {
-                if let target = link.target { backlinks[target, default: []].insert(note.id) }
-            }
+            links[note.id] = draft.scan(note.content, from: note.id)
         }
         self.linksBySource = links
+        self.backlinksByTarget = Self.backlinks(of: links, notes: byID)
+    }
+
+    private static func backlinks(of links: [UUID: [NoteLink]], notes byID: [UUID: Note]) -> [UUID: [UUID]] {
+        var backlinks: [UUID: Set<UUID>] = [:]
+        for (source, found) in links {
+            for link in found {
+                if let target = link.target { backlinks[target, default: []].insert(source) }
+            }
+        }
         // Newest note first, the order the note list uses; the id settles ties so the order never changes
-        self.backlinksByTarget = backlinks.mapValues { sources in
+        return backlinks.mapValues { sources in
             sources.sorted {
                 let (a, b) = (byID[$0]!, byID[$1]!)
                 return a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : $0.uuidString < $1.uuidString
@@ -105,6 +147,7 @@ public struct NoteLinkIndex: Sendable {
         self.byFullTitle = byFullTitle
         self.linksBySource = [:]
         self.backlinksByTarget = [:]
+        self.titleKeys = [:]
     }
 
     /// What to write in place of a mention to make it an explicit link: `[[Title]]`. Nil when the title cannot be

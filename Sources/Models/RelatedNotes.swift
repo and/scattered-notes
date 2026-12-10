@@ -49,23 +49,58 @@ public struct RelatedIndex: Sendable {
     /// Word -> the notes that use it, with the word's weight in each
     private let postings: [String: [(id: UUID, weight: Double)]]
     private let order: [UUID: Date]
+    /// How often each note uses each word, and what of the note that and its marks were made from
+    private let counts: [UUID: [String: Int]]
+    private let counted: [UUID: Source]
+    /// In how many notes each word is
+    private let documentFrequency: [String: Int]
 
-    public init(notes: [Note]) {
+    private struct Source: Equatable, Sendable {
+        let title: String
+        let content: String
+        let tags: [String]
+        let project: String?
+
+        init(_ note: Note) {
+            title = note.title
+            content = note.content
+            tags = note.tags
+            project = note.categoryType == .project ? note.targetName?.lowercased() : nil
+        }
+    }
+
+    /// `previous` is the index of the notes as they were before. The words of a note that did not change
+    /// are not counted again, and when the same notes are there and few changed, as after one save, only
+    /// the notes that share a word with the change are weighed again. The result is the same as building
+    /// from nothing, which took over a second with thousands of notes.
+    public init(notes: [Note], reusing previous: RelatedIndex? = nil) {
         let total = Double(max(notes.count, 1))
         var counts: [UUID: [String: Int]] = [:]
-        var documentFrequency: [String: Int] = [:]
+        var counted: [UUID: Source] = [:]
+        var changed: [Note] = []
+        var sameNotes = previous != nil && previous?.counted.count == notes.count
         for note in notes {
+            let source = Source(note)
+            counted[note.id] = source
+            if previous?.counted[note.id] == source, let known = previous?.counts[note.id] {
+                counts[note.id] = known
+                continue
+            }
+            if previous?.counted[note.id] == nil { sameNotes = false }
             var own: [String: Int] = [:]
             for word in NoteLinkIndex.foldedWords(in: note.displayTitle + "\n" + note.content) where Self.counts(word) {
                 own[word, default: 0] += 1
             }
             counts[note.id] = own
-            for word in own.keys { documentFrequency[word, default: 0] += 1 }
+            changed.append(note)
         }
-        var entries: [UUID: Entry] = [:]
-        var postings: [String: [(id: UUID, weight: Double)]] = [:]
         var order: [UUID: Date] = [:]
-        for note in notes {
+        for note in notes { order[note.id] = note.updatedAt }
+        self.order = order
+        self.counts = counts
+        self.counted = counted
+
+        func entry(of note: Note, _ documentFrequency: [String: Int]) -> Entry {
             var weights: [String: Double] = [:]
             for (word, count) in counts[note.id] ?? [:] {
                 let df = Double(documentFrequency[word] ?? 1)
@@ -79,14 +114,69 @@ public struct RelatedIndex: Sendable {
             var marks: [String: String] = [:]
             for tag in note.tags { marks["#" + tag.lowercased()] = "#" + tag }
             for person in note.people { marks["@" + person.lowercased()] = "@" + person }
-            let project = note.categoryType == .project ? note.targetName?.lowercased() : nil
-            entries[note.id] = Entry(project: project, marks: marks, weights: weights)
-            for (word, weight) in weights { postings[word, default: []].append((note.id, weight)) }
-            order[note.id] = note.updatedAt
+            return Entry(project: counted[note.id]?.project, marks: marks, weights: weights)
+        }
+
+        // The same notes, a few of them changed: weigh again only what the change reaches
+        if let previous, sameNotes, changed.count <= max(1, notes.count / 20) {
+            var documentFrequency = previous.documentFrequency
+            var touched: Set<String> = []
+            for note in changed {
+                for word in (previous.counts[note.id] ?? [:]).keys {
+                    documentFrequency[word, default: 0] -= 1
+                    touched.insert(word)
+                }
+                for word in (counts[note.id] ?? [:]).keys {
+                    documentFrequency[word, default: 0] += 1
+                    touched.insert(word)
+                }
+            }
+            var affected = Set(changed.map(\.id))
+            var reachesTooFar = false
+            for word in touched {
+                let (before, after) = (previous.documentFrequency[word] ?? 0, documentFrequency[word] ?? 0)
+                if after == 0 { documentFrequency[word] = nil }
+                guard before != after else { continue }
+                // A word many notes use: its weight changes in all of them, and they are not all listed
+                // under it when it counted as common, so everything is weighed again
+                if Double(max(before, after)) / total > Self.commonShare / 2 { reachesTooFar = true; break }
+                for posting in previous.postings[word] ?? [] { affected.insert(posting.id) }
+            }
+            if !reachesTooFar, affected.count <= max(1, notes.count / 5) {
+                var entries = previous.entries
+                var postings = previous.postings
+                let byID = Dictionary(notes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                for id in affected {
+                    guard let note = byID[id] else { continue }
+                    for word in (previous.entries[id]?.weights ?? [:]).keys {
+                        postings[word]?.removeAll { $0.id == id }
+                        if postings[word]?.isEmpty == true { postings[word] = nil }
+                    }
+                    let made = entry(of: note, documentFrequency)
+                    entries[id] = made
+                    for (word, weight) in made.weights { postings[word, default: []].append((id, weight)) }
+                }
+                self.entries = entries
+                self.postings = postings
+                self.documentFrequency = documentFrequency
+                return
+            }
+        }
+
+        var documentFrequency: [String: Int] = [:]
+        for own in counts.values {
+            for word in own.keys { documentFrequency[word, default: 0] += 1 }
+        }
+        var entries: [UUID: Entry] = [:]
+        var postings: [String: [(id: UUID, weight: Double)]] = [:]
+        for note in notes {
+            let made = entry(of: note, documentFrequency)
+            entries[note.id] = made
+            for (word, weight) in made.weights { postings[word, default: []].append((note.id, weight)) }
         }
         self.entries = entries
         self.postings = postings
-        self.order = order
+        self.documentFrequency = documentFrequency
     }
 
     private static func counts(_ word: String) -> Bool {

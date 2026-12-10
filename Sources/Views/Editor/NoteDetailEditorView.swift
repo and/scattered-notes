@@ -188,7 +188,7 @@ public struct NoteDetailEditorView: View {
         guard let target = storageManager.notes.first(where: { $0.id == targetID }) else { return }
         var notes = storageManager.notes
         if let mine = notes.firstIndex(where: { $0.id == note.id }) { notes[mine].content = editableContent }
-        guard let link = NoteLinkIndex(notes: notes).links(from: note.id).first(where: { $0.target == targetID && !$0.isExplicit }),
+        guard let link = NoteLinkIndex(notes: notes, reusing: storageManager.linkIndex).links(from: note.id).first(where: { $0.target == targetID && !$0.isExplicit }),
               let replacement = NoteLinkIndex.explicitText(forTitle: target.displayTitle) else { return }
         if !EditorFocus.replaceText(in: link.range, with: replacement, showing: editableContent),
            let changed = NoteLinkIndex.makingExplicit(link, title: target.displayTitle, in: editableContent) {
