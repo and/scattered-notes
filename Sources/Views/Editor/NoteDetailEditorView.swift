@@ -760,10 +760,17 @@ public struct NoteDetailEditorView: View {
         case .saved, .unchanged:
             saveFailureReason = nil
         }
+        // What is in the file now. Saving writes the days into the lines ("call the bank tomorrow"
+        // gets its `📅`), and the editor shows them at once, with the cursor where it was.
+        let saved = storageManager.notes.first { $0.id == note.id } ?? note
+        if saved.content != editableContent, AgendaExtractor.sameIgnoringMarkers(saved.content, editableContent) {
+            EditorFocus.keepCursor(from: editableContent, to: saved.content)
+            editableContent = saved.content
+        }
         syncedTitle = editableTitle
         syncedContent = editableContent
-        storedTitle = note.title
-        storedContent = note.content
+        storedTitle = saved.title
+        storedContent = saved.content
     }
     
     private func addPicked() {
