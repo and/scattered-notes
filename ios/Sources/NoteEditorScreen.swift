@@ -191,10 +191,18 @@ struct NoteEditorScreen: View {
         if isNew {
             guard !isBlank else { return }
             let destination = startsIn?.destination
-            createdID = storage.createNote(title: title, content: content, category: destination?.category ?? .inbox,
-                                           targetName: destination?.targetName, tags: Note.tags(in: content)).id
+            let made = storage.createNote(title: title, content: content, category: destination?.category ?? .inbox,
+                                          targetName: destination?.targetName, tags: Note.tags(in: content))
+            // A note that could not be written stays a new note, so the next save makes it again
+            guard storage.isStored(made) else {
+                if leaving { storage.keepUnsaved(title: title, content: content, noteID: made.id) }
+                return
+            }
+            createdID = made.id
             syncedTitle = title
             syncedContent = content
+            storedTitle = made.title
+            storedContent = made.content
             return
         }
         guard var updated = note else { return }
@@ -214,9 +222,16 @@ struct NoteEditorScreen: View {
         updated.title = title
         updated.content = content
         updated.tags = Note.tags(in: content)
-        if storage.save(note: updated) == .changedElsewhere {
+        switch storage.save(note: updated) {
+        case .changedElsewhere:
             if leaving, let newer = note { keepTypingAsCopy(of: newer) } else { newerVersionWaiting = true }
             return
+        case .failed:
+            // The text stays typed-and-not-saved, so the next change tries again; leaving keeps it in a file
+            if leaving { storage.keepUnsaved(title: title, content: content, noteID: updated.id) }
+            return
+        case .saved, .unchanged:
+            break
         }
         syncedTitle = title
         syncedContent = content

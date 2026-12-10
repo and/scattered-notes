@@ -477,6 +477,62 @@ public final class NoteStorageManager: ObservableObject {
         /// The note's file was changed by another device or app since it was last read. Nothing was written,
         /// and the newer version is now in `notes`, for the caller to show or to ask which to keep.
         case changedElsewhere
+        /// The file could not be written, for the reason given. The note in memory is as it was, and
+        /// `saveFailure` tells the person.
+        case failed(String)
+    }
+
+    /// A note that could not be written, for the window to tell the person about
+    public struct SaveFailure: Equatable, Sendable {
+        public let noteID: UUID
+        public let noteTitle: String
+        public let reason: String
+        /// Where the text was put instead, when the note was left or the app quit before it could be saved
+        public var keptAt: URL?
+    }
+
+    /// Set when a note cannot be written, once for each note until a save of it works again, so a save
+    /// that is tried again every few seconds does not ask for attention each time
+    @Published public var saveFailure: SaveFailure?
+    private var notesFailingToSave: Set<UUID> = []
+
+    /// Whether the note is in the notes folder: false for one `createNote` could not write
+    public func isStored(_ note: Note) -> Bool {
+        notes.contains { $0.id == note.id }
+    }
+
+    /// Where text is put that could not be saved into the notes folder and would be lost otherwise
+    public static var unsavedFolder: URL {
+        #if os(macOS)
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ScatteredNotes", isDirectory: true)
+        #else
+        let base = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        #endif
+        return base.appendingPathComponent("Unsaved Notes", isDirectory: true)
+    }
+
+    /// Writes text that could not be saved as a note into a file outside the notes folder, so leaving
+    /// the note or quitting does not lose it. Returns the file, and names it in `saveFailure`.
+    @discardableResult
+    public func keepUnsaved(title: String, content: String, noteID: UUID? = nil, in folder: URL = NoteStorageManager.unsavedFolder) -> URL? {
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime])
+        let name = title.components(separatedBy: CharacterSet(charactersIn: "/:\\\n")).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces).prefix(60)
+        let file = folder.appendingPathComponent("\(stamp) \(name.isEmpty ? "note" : String(name)) \(UUID().uuidString.prefix(4)).md")
+        let text = title.isEmpty || content.hasPrefix(title) ? content : "# \(title)\n\n\(content)"
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try text.write(to: file, atomically: true, encoding: .utf8)
+        } catch {
+            return nil
+        }
+        if saveFailure != nil, noteID == nil || saveFailure?.noteID == noteID {
+            saveFailure?.keptAt = file
+        } else {
+            saveFailure = SaveFailure(noteID: noteID ?? UUID(), noteTitle: title, reason: "", keptAt: file)
+        }
+        return file
     }
 
     private static func sameNote(_ a: Note, _ b: Note) -> Bool {
@@ -585,10 +641,15 @@ public final class NoteStorageManager: ObservableObject {
                 notes.insert(updatedNote, at: 0)
             }
             sortNotes()
+            notesFailingToSave.remove(updatedNote.id)
+            if saveFailure?.noteID == updatedNote.id, saveFailure?.keptAt == nil { saveFailure = nil }
+            return .saved
         } catch {
-            print("Failed to save note \(updatedNote.id): \(error)")
+            if notesFailingToSave.insert(updatedNote.id).inserted {
+                saveFailure = SaveFailure(noteID: updatedNote.id, noteTitle: updatedNote.displayTitle, reason: error.localizedDescription)
+            }
+            return .failed(error.localizedDescription)
         }
-        return .saved
     }
     
     public func delete(note: Note) {

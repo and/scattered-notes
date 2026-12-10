@@ -26,6 +26,8 @@ public struct NoteDetailEditorView: View {
     /// A newer version came from outside while there was typing here not yet saved. Nothing is saved
     /// until the person picks one, so neither version is lost
     @State private var newerVersionWaiting = false
+    /// Why the last save did not work, while what is typed here is still not on disk
+    @State private var saveFailureReason: String?
     @State private var editorMode: EditorMode = .edit
     @State private var saveDebounceTimer: Timer?
     @State private var showingDeleteAlert = false
@@ -428,6 +430,10 @@ public struct NoteDetailEditorView: View {
                 newerVersionBar
                 Divider()
             }
+            if let saveFailureReason {
+                saveFailedBar(saveFailureReason)
+                Divider()
+            }
             
             // Content Area based on Editor Mode
             GeometryReader { _ in
@@ -656,7 +662,31 @@ public struct NoteDetailEditorView: View {
         guard saveDebounceTimer != nil else { return }
         saveDebounceTimer?.invalidate()
         saveDebounceTimer = nil
-        saveNow()
+        saveNow(retrying: false)
+        // Leaving the note or quitting with text that cannot be saved: it is kept in a file outside the
+        // notes folder instead of being lost
+        if saveFailureReason != nil {
+            storageManager.keepUnsaved(title: editableTitle, content: editableContent, noteID: note.id)
+            saveFailureReason = nil
+        }
+    }
+
+    private func saveFailedBar(_ reason: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.wcagOrange)
+                .accessibilityHidden(true)
+            Text("Not saved: \(reason) Your text is kept here, and saving is tried again every few seconds.")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Try Again") { saveNow() }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.wcagOrange.opacity(0.12))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("saveFailedBar")
     }
 
     /// Leaving a note whose newer version is still waiting: the newer version stays in the note, and
@@ -670,11 +700,11 @@ public struct NoteDetailEditorView: View {
             category: note.categoryType, targetName: note.targetName)
     }
     
-    private func scheduleSave() {
+    private func scheduleSave(after delay: TimeInterval = 0.4) {
         // Nothing is saved until the person picks a version
         guard !newerVersionWaiting else { return }
         saveDebounceTimer?.invalidate()
-        saveDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { _ in
+        saveDebounceTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
             saveDebounceTimer = nil
             saveNow()
         }
@@ -694,7 +724,9 @@ public struct NoteDetailEditorView: View {
         if derived != editableTitle { editableTitle = derived }
     }
 
-    private func saveNow() {
+    /// `retrying`: when the file cannot be written, try again in a few seconds. The text counts as typed
+    /// and not saved until a save works, so nothing takes its place meanwhile.
+    private func saveNow(retrying: Bool = true) {
         guard !newerVersionWaiting else { return }
         // Read a version saved elsewhere that no folder event has brought in yet, so it is not saved over
         storageManager.reloadIfChanged(noteID: note.id)
@@ -705,16 +737,31 @@ public struct NoteDetailEditorView: View {
             return
         }
         followFirstLine()
-        syncedTitle = editableTitle
-        syncedContent = editableContent
-        guard editableTitle != note.title || editableContent != note.content else { return }
+        guard editableTitle != note.title || editableContent != note.content else {
+            syncedTitle = editableTitle
+            syncedContent = editableContent
+            saveFailureReason = nil
+            return
+        }
         var updated = note
         updated.title = editableTitle
         updated.content = editableContent
         
         updated.tags = Note.tags(in: editableContent)
         
-        storageManager.save(note: updated)
+        switch storageManager.save(note: updated) {
+        case .failed(let reason):
+            saveFailureReason = reason
+            if retrying { scheduleSave(after: 5) }
+            return
+        case .changedElsewhere:
+            newerVersionWaiting = true
+            return
+        case .saved, .unchanged:
+            saveFailureReason = nil
+        }
+        syncedTitle = editableTitle
+        syncedContent = editableContent
         storedTitle = note.title
         storedContent = note.content
     }

@@ -6,6 +6,8 @@ struct CaptureSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var destination = Destination.inbox
+    /// Why the note could not be written; the sheet stays open with the text
+    @State private var saveFailureReason: String?
     @FocusState private var focused: Bool
 
     enum Destination: Hashable {
@@ -44,6 +46,11 @@ struct CaptureSheet: View {
                 }
             }
             .onAppear { focused = true }
+            .alert("Couldn't Save Note", isPresented: Binding(get: { saveFailureReason != nil }, set: { if !$0 { saveFailureReason = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("\(saveFailureReason ?? "") Your text is still here. Check that the notes folder can be reached, then save again.")
+            }
         }
     }
 
@@ -51,11 +58,18 @@ struct CaptureSheet: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let tags = Note.tags(in: trimmed)
+        let made: Note
         switch destination {
         case .inbox:
-            storage.createNote(content: trimmed, tags: tags)
+            made = storage.createNote(content: trimmed, tags: tags)
         case .project(let name):
-            storage.createNote(content: trimmed, category: .project, targetName: name, tags: tags)
+            made = storage.createNote(content: trimmed, category: .project, targetName: name, tags: tags)
+        }
+        guard storage.isStored(made) else {
+            // This sheet says so itself: the app's own alert is under it
+            saveFailureReason = storage.saveFailure?.reason ?? "The note could not be written."
+            storage.saveFailure = nil
+            return
         }
         dismiss()
     }

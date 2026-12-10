@@ -89,6 +89,7 @@
 		D91DD70A6EC1B6C00B5CB7BC /* MorningSummary.swift in Sources */ = {isa = PBXBuildFile; fileRef = A041AE20A9B0AF8D26DA6B5D /* MorningSummary.swift */; };
 		D9FA9D3047CD93260DFE3E26 /* NoteLinksPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B0A3E44B46D9520DE3ADB62 /* NoteLinksPanel.swift */; };
 		DCC456ACEF5B007711A297CF /* ICloudFolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0519FCCC948608D85411EA /* ICloudFolder.swift */; };
+		DE9DDD6D98A465E2231C7F44 /* SaveFailureAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = 181357DEE86D2BB8CEB11ECB /* SaveFailureAlert.swift */; };
 		DF9B73C808CF70126D7B9F72 /* GoToTargetsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8E1F87265BFD4EA2FC02BF7 /* GoToTargetsTests.swift */; };
 		E2267CCBBB615C692CE7FBEF /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 491DCCFBF499B26B1D779C28 /* SidebarView.swift */; };
 		E479A56499A04DF6CAB8FB39 /* Agenda.swift in Sources */ = {isa = PBXBuildFile; fileRef = 93BD501F2CA7D78018D55F8E /* Agenda.swift */; };
@@ -131,6 +132,7 @@
 		11611F4CE500E91CAD3E994E /* LoadTimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoadTimeTests.swift; sourceTree = "<group>"; };
 		11EC9B7FA9D2423F85EB0963 /* NoteStorageManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteStorageManager.swift; sourceTree = "<group>"; };
 		170DD4DE854F67793DE1C60B /* EditorFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorFocus.swift; sourceTree = "<group>"; };
+		181357DEE86D2BB8CEB11ECB /* SaveFailureAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveFailureAlert.swift; sourceTree = "<group>"; };
 		1865BE45238895FAB5EE3D0E /* LogNotesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogNotesTests.swift; sourceTree = "<group>"; };
 		19AE01C49EDC8810B1CBFD24 /* NoteDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteDrag.swift; sourceTree = "<group>"; };
 		1B34D2E0C09DC2BD854A8F38 /* NoteStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NoteStorageTests.swift; sourceTree = "<group>"; };
@@ -276,6 +278,7 @@
 				629987ADBA93F4FD3F142AEC /* FolderWatcher.swift */,
 				BF0519FCCC948608D85411EA /* ICloudFolder.swift */,
 				11EC9B7FA9D2423F85EB0963 /* NoteStorageManager.swift */,
+				181357DEE86D2BB8CEB11ECB /* SaveFailureAlert.swift */,
 				A25FEA7C15F954962E2FB9F9 /* SuggestionEngine.swift */,
 			);
 			path = Storage;
@@ -661,6 +664,7 @@
 				9E4020ED4DA4596E8D77CA4F /* Recurrence.swift in Sources */,
 				83150904A68C0002294399A4 /* RelatedNotes.swift in Sources */,
 				FC58D5744F30E1631468E312 /* Release.swift in Sources */,
+				DE9DDD6D98A465E2231C7F44 /* SaveFailureAlert.swift in Sources */,
 				8CBAE6B3E33154DE6C1EA8D8 /* ScatteredNotesApp.swift in Sources */,
 				C613B784E512DF2765D0A9A1 /* SearchPaletteView.swift in Sources */,
 				FA9E47AD9D541CA823E0FD8B /* SettingsView.swift in Sources */,

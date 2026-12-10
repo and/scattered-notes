@@ -397,4 +397,56 @@ final class DataSafetyTests: XCTestCase {
         let note = Note(title: "Plan", content: "the same on both")
         XCTAssertNil(NoteStorageManager.conflictCopy(of: note, holding: note.serializeToMarkdown()))
     }
+
+    // MARK: - A note that cannot be written is never lost quietly
+
+    /// A notes folder that cannot be written to, as a full disk or a folder that went away behaves
+    @MainActor
+    private func lock(_ folder: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        addTeardownBlock { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+    }
+
+    @MainActor
+    func testAFailedSaveIsReportedAndLeavesTheNoteAsItWas() throws {
+        let manager = makeManager(root: makeRoot())
+        var note = manager.createNote(title: "Kept", content: "first")
+        XCTAssertNil(manager.saveFailure)
+        try lock(XCTUnwrap(note.filePath).deletingLastPathComponent())
+
+        note.content = "second"
+        guard case .failed = manager.save(note: note) else { return XCTFail("the save should fail") }
+        XCTAssertEqual(manager.notes.first?.content, "first", "memory keeps what is on disk")
+        XCTAssertEqual(manager.saveFailure?.noteID, note.id)
+
+        // Tried again every few seconds: the person is told once, not each time
+        manager.saveFailure = nil
+        guard case .failed = manager.save(note: note) else { return XCTFail("the save should fail") }
+        XCTAssertNil(manager.saveFailure)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: XCTUnwrap(note.filePath).deletingLastPathComponent().path)
+        XCTAssertEqual(manager.save(note: note), .saved)
+        XCTAssertEqual(manager.notes.first?.content, "second")
+    }
+
+    @MainActor
+    func testANewNoteThatCannotBeWrittenIsNotStored() throws {
+        let root = makeRoot()
+        let manager = makeManager(root: root)
+        _ = manager.createNote(title: "Makes the Inbox", content: "x")
+        try lock(root.appendingPathComponent("Inbox"))
+        let made = manager.createNote(title: "Lost?", content: "typed text")
+        XCTAssertFalse(manager.isStored(made))
+        XCTAssertEqual(manager.saveFailure?.noteTitle, "Lost?")
+    }
+
+    @MainActor
+    func testUnsavedTextIsKeptInAFileOutsideTheNotesFolder() throws {
+        let manager = makeManager(root: makeRoot())
+        let folder = makeRoot()
+        let file = try XCTUnwrap(manager.keepUnsaved(title: "Plan: a/b", content: "typed text", in: folder))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "# Plan: a/b\n\ntyped text")
+        XCTAssertEqual(file.deletingLastPathComponent().path, folder.path)
+        XCTAssertEqual(manager.saveFailure?.keptAt, file)
+    }
 }

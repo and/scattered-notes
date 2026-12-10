@@ -14,6 +14,8 @@ public struct QuickCaptureView: View {
     /// The note saved so far while auto-saving, finished when the panel closes
     @State private var draft: Note?
     @State private var autoSaveTimer: Timer?
+    /// Why the note could not be written; the text stays in the panel meanwhile
+    @State private var saveFailureReason: String?
     @FocusState private var isEditorFocused: Bool
     
     public init(token: UUID = UUID(), onDismiss: @escaping () -> Void) {
@@ -148,8 +150,18 @@ public struct QuickCaptureView: View {
                 
                 Spacer()
                 
+                if let saveFailureReason {
+                    Label("Not saved", systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .foregroundColor(.wcagOrange)
+                        .help("The note could not be saved: \(saveFailureReason) Your text stays here.")
+                        .accessibilityLabel("Not saved: \(saveFailureReason)")
+                        .accessibilityIdentifier("quickNoteSaveFailed")
+                }
                 if settings.quickNoteAutoSave {
-                    autoSaveStatus
+                    if saveFailureReason == nil { autoSaveStatus }
                 } else {
                     Button(action: { saveNote() }) {
                         HStack(spacing: 6) {
@@ -259,16 +271,19 @@ public struct QuickCaptureView: View {
         if var note = draft {
             note.content = noteContent
             note.tags = Note.tags(in: noteContent)
-            storageManager.save(note: note)
+            if case .failed(let reason) = storageManager.save(note: note) { saveFailureReason = reason } else { saveFailureReason = nil }
             draft = storageManager.notes.first { $0.id == note.id } ?? note
         } else {
             let project = pickedProject.flatMap { name in storageManager.projects.first { $0.name == name }?.name }
-            draft = storageManager.createNote(
+            let made = storageManager.createNote(
                 content: noteContent,
                 category: project == nil ? .inbox : .project,
                 targetName: project,
                 tags: Note.tags(in: noteContent)
             )
+            // A note that could not be written is not a draft: the next save makes it again
+            draft = storageManager.isStored(made) ? made : nil
+            saveFailureReason = draft == nil ? (storageManager.saveFailure?.reason ?? "The note could not be written.") : nil
         }
     }
 
@@ -280,11 +295,12 @@ public struct QuickCaptureView: View {
                 if isBlank {
                     // Everything typed was deleted again
                     storageManager.delete(note: storageManager.notes.first { $0.id == note.id } ?? note)
-                } else {
-                    file(content: noteContent, replacing: storageManager.notes.first { $0.id == note.id } ?? note)
+                } else if !file(content: noteContent, replacing: storageManager.notes.first(where: { $0.id == note.id })) {
+                    storageManager.keepUnsaved(title: "", content: noteContent, noteID: note.id)
                 }
-            } else if !isBlank {
-                file(content: noteContent, replacing: nil)
+            } else if !isBlank, !file(content: noteContent, replacing: nil) {
+                // The panel is closing and the note cannot be written: its text goes into a file instead of being lost
+                storageManager.keepUnsaved(title: "", content: noteContent)
             }
         }
         // In manual mode, closing throws away what wasn't saved
@@ -293,13 +309,16 @@ public struct QuickCaptureView: View {
 
     private func saveNote() {
         guard !isBlank else { return }
-        file(content: noteContent, replacing: nil)
+        // The text stays in the panel when it cannot be saved
+        guard file(content: noteContent, replacing: nil) else { return }
         reset()
         onDismiss()
     }
 
     /// Files the note in its destination, creating a new project if needed. Updates `existing` when auto-save already wrote the note.
-    private func file(content: String, replacing existing: Note?) {
+    /// False when the note could not be written.
+    @discardableResult
+    private func file(content: String, replacing existing: Note?) -> Bool {
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         let project = destination
         if let project, !storageManager.projects.contains(where: { $0.name.caseInsensitiveCompare(project) == .orderedSame }) {
@@ -318,18 +337,28 @@ public struct QuickCaptureView: View {
             note.tags = Note.tags(in: finalContent)
             note.categoryType = category
             note.targetName = project
-            storageManager.save(note: note)
+            if case .failed(let reason) = storageManager.save(note: note) {
+                saveFailureReason = reason
+                return false
+            }
         } else {
-            storageManager.createNote(
+            let made = storageManager.createNote(
                 content: finalContent,
                 category: category,
                 targetName: project,
                 tags: Note.tags(in: finalContent)
             )
+            guard storageManager.isStored(made) else {
+                saveFailureReason = storageManager.saveFailure?.reason ?? "The note could not be written."
+                return false
+            }
         }
+        saveFailureReason = nil
+        return true
     }
 
     private func reset() {
+        saveFailureReason = nil
         noteContent = ""
         pickedProject = nil
         draft = nil

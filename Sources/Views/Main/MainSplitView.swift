@@ -19,6 +19,7 @@ public struct MainSplitView: View {
     
     public var body: some View {
         splitView
+        .saveFailureAlert()
         // The note's own title is right below, so the title bar has no title text of its own
         .navigationTitle("")
         .toolbar {
