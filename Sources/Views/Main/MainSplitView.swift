@@ -7,6 +7,8 @@ public struct MainSplitView: View {
     @State private var sidebarSelection: SidebarSelection = .dashboard
     @State private var selectedNote: Note? = nil
     @State private var showingSearch = false
+    /// The window this view is in
+    @State private var window: NSWindow?
     @State private var showingGoTo = false
     @Environment(\.undoManager) private var undoManager
     @State private var focusRequest: MainPane?
@@ -92,7 +94,10 @@ public struct MainSplitView: View {
                 selectedNote = nil
             }
         }
+        .background(WindowReader { if window !== $0 { window = $0 } })
         .onReceive(NotificationCenter.default.publisher(for: .escapeInMainWindow)) { notification in
+            // With two main windows open, only the one Esc was pressed in steps back
+            if let window, let pressedIn = notification.object as? NSWindow, pressedIn !== window { return }
             if sidebarSelection != .dashboard {
                 sidebarSelection = .dashboard
             } else if selectedNote != nil {
@@ -213,5 +218,20 @@ public struct MainSplitView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+}
+
+/// Tells a view which window it is in
+private struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow?) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { found(view.window) }
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        DispatchQueue.main.async { found(view.window) }
     }
 }

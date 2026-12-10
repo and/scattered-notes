@@ -310,6 +310,7 @@ public struct DashboardView: View {
                     return .handled
                 }
                 .onExitCommand { query = ""; searchFocused = false }
+                .onChange(of: searchFocused) { _, focused in EscapeToClose.searchFieldHasFocus = focused }
                 .accessibilityIdentifier("dashboardSearch")
             if !query.isEmpty {
                 Button(action: { query = "" }) {

@@ -37,6 +37,10 @@ enum UpdateWindow {
         self.window = window
     }
 
+    static func isShown(in other: NSWindow) -> Bool {
+        window === other
+    }
+
     static func close() {
         window?.close()
         window = nil
