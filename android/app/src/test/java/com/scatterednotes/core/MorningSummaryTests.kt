@@ -8,7 +8,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.util.UUID
 
-/** Same cases as Tests/ScatteredNotesTests/MorningSummaryTests.swift, except repeating to-dos (not on Android yet) */
+/** Same cases as Tests/ScatteredNotesTests/MorningSummaryTests.swift; the ones with repeating to-dos are in RecurrenceTests */
 class MorningSummaryTests {
     private val today = LocalDate.of(2026, 11, 24)
     private val note = UUID.randomUUID()

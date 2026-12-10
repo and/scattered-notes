@@ -9,8 +9,13 @@ import java.util.UUID
 /** What the dashboard shows, worked out from every note's agenda items. Same rules as the Mac and Windows apps. */
 data class Dashboard(
     val today: LocalDate,
-    /** Open to-dos dated before today, oldest first. */
+    /** Open to-dos dated before today, oldest first. Of a repeating to-do only the last [RECENT_REPEAT_DAYS] days. */
     val overdue: List<AgendaItem>,
+    /**
+     * Days of a repeating to-do older than those, left out of [overdue] so a month away does not bring a month
+     * of the same line. The note holds them; moving the first day of the to-do forward drops them.
+     */
+    val earlierRepeats: List<EarlierRepeats>,
     /** Everything dated today, open items first. */
     val dueToday: List<AgendaItem>,
     /** Open items in the next [UPCOMING_DAYS] days, grouped by day. */
@@ -25,15 +30,38 @@ data class Dashboard(
     val upcomingCount: Int get() = upcoming.sumOf { it.second.size }
     val isEmpty: Boolean get() = overdue.isEmpty() && dueToday.isEmpty() && upcoming.isEmpty() && undatedTodos.isEmpty()
 
+    data class EarlierRepeats(val note: Note, val text: String, val count: Int) {
+        val id: String get() = "${note.idString}-$text"
+    }
+
     companion object {
         const val UPCOMING_DAYS = 14L
+        const val RECENT_REPEAT_DAYS = 7
 
         fun build(notes: List<Note>, items: List<AgendaItem>, today: LocalDate): Dashboard {
             val notesById = notes.associateBy { it.id }
             val end = today.plusDays(UPCOMING_DAYS + 1)
+            val allOverdue = items.filter { it.isTodo && !it.isDone && it.date != null && it.date < today }.sortedBy { it.date }
+            // Keep the last days of each repeating to-do; count the older ones
+            val repeatCount = allOverdue.filter { it.recurrence != null }.groupingBy { it.lineId }.eachCount()
+            val skipped = mutableMapOf<String, Int>()
+            val kept = allOverdue.filter { item ->
+                val total = repeatCount[item.lineId]
+                if (item.recurrence != null && total != null && total - (skipped[item.lineId] ?: 0) > RECENT_REPEAT_DAYS) {
+                    skipped[item.lineId] = (skipped[item.lineId] ?: 0) + 1
+                    false
+                } else {
+                    true
+                }
+            }
+            val earlier = skipped.mapNotNull { (line, count) ->
+                val item = allOverdue.first { it.lineId == line }
+                notesById[item.noteId]?.let { EarlierRepeats(it, item.text, count) }
+            }.sortedBy { it.text }
             return Dashboard(
                 today = today,
-                overdue = items.filter { it.isTodo && !it.isDone && it.date != null && it.date < today }.sortedBy { it.date },
+                overdue = kept,
+                earlierRepeats = earlier,
                 dueToday = items.filter { it.date == today }.sortedBy { it.isDone },
                 upcoming = items
                     .filter { it.date != null && it.date > today && it.date < end && !it.isDone }

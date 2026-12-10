@@ -182,7 +182,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggle(item: AgendaItem) = onStore {
-        if (!toggleChecklistItem(item.noteId, item.lineIndex)) {
+        // A repeating to-do is ticked for the day the item shows
+        if (!toggleChecklistItem(item.noteId, item.lineIndex, if (item.recurrence != null && !item.isDone) item.date else null)) {
             _problem.value = "That note has changed since it was read. Check the list and tick it again."
         }
     }

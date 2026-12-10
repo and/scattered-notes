@@ -18,8 +18,16 @@ data class AgendaItem(
     val writtenOn: LocalDate,
     /** The day a checked line was ticked, from its ✅ marker */
     val doneOn: LocalDate?,
+    /** The rule of a repeating to-do ("every day"), on each of its days and on the record of a ticked day */
+    val recurrence: String? = null,
 ) {
-    val id: String get() = "${Note.formatId(noteId)}-$lineIndex"
+    /** A repeating to-do has one item for each day, so its ID holds the day */
+    val id: String
+        get() = if (recurrence != null && !isDone && date != null) "${Note.formatId(noteId)}-$lineIndex-${date.toEpochDay()}"
+        else "${Note.formatId(noteId)}-$lineIndex"
+
+    /** The line the item comes from; every day of a repeating to-do has the same one */
+    val lineId: String get() = "${Note.formatId(noteId)}-$lineIndex"
 }
 
 /**
@@ -33,19 +41,41 @@ data class AgendaItem(
  * the note is saved (see [resolvingDates]), as `📅 2026-10-28` for the day a line refers to and
  * `✅ 2026-10-28` for the day it was ticked, the markers the Obsidian Tasks plugin uses. A line without a
  * `📅` marker, e.g. one written in another editor, resolves against the note's last update.
+ *
+ * A to-do that repeats (see [Recurrence]) carries its rule and first day as `🔁 every day 📅 2026-11-20` and
+ * has one item for each of its days not yet ticked. A ticked day is a ticked copy of the line under it
+ * (`- [x] … 🔁 every day 📅 <that day> ✅ <day ticked>`), the shape the Obsidian Tasks plugin writes.
  */
 object AgendaExtractor {
-    fun items(note: Note, zone: ZoneId = ZoneId.systemDefault()): List<AgendaItem> {
+    fun items(note: Note, zone: ZoneId = ZoneId.systemDefault(), today: LocalDate = LocalDate.now(zone)): List<AgendaItem> {
         val reference = dayOf(note.updatedAt, zone)
         val result = mutableListOf<AgendaItem>()
         var previous: LocalDate? = null
+        val lines = LineText.split(note.content)
+        val ticked = tickedDays(lines)
 
-        LineText.split(note.content).forEachIndexed { index, line ->
+        lines.forEachIndexed { index, line ->
             val trimmed = LineText.trimWhitespace(line.text)
             if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEachIndexed
 
             val checklist = Checklist.state(trimmed)
             val marks = markers(trimmed)
+
+            // A repeating to-do is one item for each of its days not yet ticked
+            val rule = if (checklist != true) seriesRule(trimmed) else null
+            if (rule != null) {
+                val text = displayText(trimmed)
+                if (text.isEmpty()) return@forEachIndexed
+                val start = marks.first ?: rule.firstDay(reference)
+                val done = ticked[text] ?: emptySet()
+                val days = rule.days(start, today).filter { it !in done }.toMutableList()
+                rule.next(today, start)?.takeIf { it !in done }?.let { days.add(it) }
+                for (day in days) {
+                    result.add(AgendaItem(note.id, index, text, isTodo = true, isDone = false, date = day, writtenOn = reference, doneOn = null, recurrence = rule.text))
+                }
+                previous = days.firstOrNull() ?: previous
+                return@forEachIndexed
+            }
             // A line that is only a picture is not something to do or a plan
             val words = withoutLinks(withoutMarkers(trimmed))
             if (words.isBlank()) return@forEachIndexed
@@ -57,7 +87,13 @@ object AgendaExtractor {
             val isTodo = checklist != null || isPlannedAction(text)
             if (!isTodo && date == null) return@forEachIndexed
 
-            result.add(AgendaItem(note.id, index, text, isTodo, checklist ?: false, date, reference, if (checklist == true) marks.second else null))
+            result.add(
+                AgendaItem(
+                    note.id, index, text, isTodo, checklist ?: false, date, reference,
+                    doneOn = if (checklist == true) marks.second else null,
+                    recurrence = if (checklist == true) repeatText(trimmed) else null,
+                ),
+            )
         }
         return result
     }
@@ -66,6 +102,8 @@ object AgendaExtractor {
 
     private val dueMarker = Regex("""\s*📅\s*(\d{4})-(\d{2})-(\d{2})""")
     private val doneMarker = Regex("""\s*✅\s*(\d{4})-(\d{2})-(\d{2})""")
+    /** `🔁 every day`: the rule of a repeating to-do, up to the next marker or the end of the line */
+    private val repeatMarker = Regex("""\s*🔁\s*((?:(?!📅|✅|\u23F1).)*?)\s*(?=📅|✅|\u23F1|$)""")
 
     private fun markedDay(regex: Regex, line: String): LocalDate? {
         val (year, month, day) = regex.find(line)?.destructured ?: return null
@@ -87,7 +125,81 @@ object AgendaExtractor {
     fun withoutLinks(line: String): String =
         if (!line.contains("](")) line else line.replace(pictureLink, "").replace(link, "$1")
 
-    fun withoutMarkers(line: String): String = line.replace(dueMarker, "").replace(doneMarker, "")
+    fun withoutMarkers(line: String): String = line.replace(dueMarker, "").replace(doneMarker, "").replace(repeatMarker, "")
+
+    /** The words of the `🔁` marker of a line, as written */
+    fun repeatText(line: String): String? {
+        if (!line.contains("🔁")) return null
+        return repeatMarker.find(line)?.groupValues?.get(1)?.let { LineText.trimWhitespace(it) }?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * The rule of a repeating to-do: the one in its `🔁` marker, or else one written in plain words on a
+     * to-do line (an open checklist item, or a line that reads as something to do). null for any other line.
+     */
+    fun seriesRule(line: String): Recurrence? {
+        repeatText(line)?.let { words -> Recurrence.find(words)?.let { return it } }
+        val text = displayText(line)
+        val checklist = Checklist.state(line)
+        if (checklist != false && !(checklist == null && isPlannedAction(text))) return null
+        return Recurrence.find(text)
+    }
+
+    /**
+     * The days already ticked for each repeating to-do: ticked lines that carry a `🔁` marker and a `📅` day,
+     * by the words of the line
+     */
+    fun tickedDays(lines: List<Line>): Map<String, Set<LocalDate>> {
+        val result = mutableMapOf<String, MutableSet<LocalDate>>()
+        for (raw in lines) {
+            if (!raw.text.contains("🔁")) continue
+            val line = LineText.trimWhitespace(raw.text)
+            val day = markers(line).first
+            if (Checklist.state(line) != true || day == null) continue
+            result.getOrPut(displayText(line)) { mutableSetOf() }.add(day)
+        }
+        return result
+    }
+
+    /**
+     * Ticks or unticks a repeating to-do, or null when line [lineIndex] is not one (the caller then flips the
+     * box as for any line).
+     *
+     * Ticking a day writes a ticked copy of the line under it: `- [x] log food 🔁 every day 📅 <that day> ✅ <today>`.
+     * When the day is the oldest one still open, the first day on the open line moves to the next day, as the
+     * Obsidian Tasks plugin does. [occurrence] is the day to tick; without it, today is ticked, or else the
+     * oldest open day. Unticking a ticked copy removes the copy, so the day is open again.
+     */
+    fun togglingRepeating(lineIndex: Int, content: String, occurrence: LocalDate?, today: LocalDate): String? {
+        val lines = LineText.split(content)
+        if (lineIndex !in lines.indices) return null
+        val line = lines[lineIndex].text
+        val trimmed = LineText.trimWhitespace(line)
+        if (Checklist.state(trimmed) == true) {
+            if (repeatText(trimmed) == null) return null
+            lines.removeAt(lineIndex)
+            // The line before the last one ended with the break that led to it
+            if (lineIndex == lines.size && lines.isNotEmpty()) lines[lines.lastIndex] = lines.last().copy(lineBreak = "")
+            return LineText.join(lines)
+        }
+        val rule = seriesRule(trimmed) ?: return null
+
+        val key = displayText(trimmed)
+        val start = markers(trimmed).first ?: rule.firstDay(today)
+        val done = tickedDays(lines)[key] ?: emptySet()
+        val open = rule.days(start, today).filter { it !in done }
+        val day = occurrence ?: if (today in open) today else open.firstOrNull() ?: return content
+        if (day in done) return content
+
+        val indent = line.takeWhile { it == ' ' || it == '\t' }
+        val record = indent + "- [x] " + key + " 🔁 " + rule.text + marker("📅", day) + marker("✅", today)
+        val newStart = if (open.firstOrNull() == day || (open.isEmpty() && day == start)) rule.next(day, start) ?: start else start
+        val series = withoutMarkers(line).trimEnd { LineText.isWhitespace(it) }
+        val lineBreak = lines[lineIndex].lineBreak
+        lines[lineIndex] = Line(series + " 🔁 " + rule.text + marker("📅", newStart), lineBreak.ifEmpty { "\n" })
+        lines.add(lineIndex + 1, Line(record, lineBreak))
+        return LineText.join(lines)
+    }
 
     private fun marker(symbol: String, day: LocalDate): String = " $symbol $day"
 
@@ -121,6 +233,18 @@ object AgendaExtractor {
             val old = known[key]?.removeFirstOrNull()
             val marks = markers(line)
 
+            // A repeating to-do keeps its rule and its first day in markers; its words are not read as a day
+            val rule = if (Checklist.state(line) != true) seriesRule(line) else null
+            if (rule != null) {
+                val start = marks.first ?: old?.first ?: rule.firstDay(if (old == null) today else before)
+                if (repeatText(line) != rule.text || marks.first != start || marks.second != null) {
+                    val text = withoutMarkers(lines[index].text).trimEnd { LineText.isWhitespace(it) }
+                    lines[index] = lines[index].copy(text = text + " 🔁 " + rule.text + marker("📅", start))
+                }
+                previousDate = start
+                continue
+            }
+
             var due = marks.first ?: old?.first
             var found: LocalDate? = null
             if (due == null) {
@@ -139,6 +263,7 @@ object AgendaExtractor {
 
             if (due == marks.first && done == marks.second) continue
             var text = withoutMarkers(lines[index].text).trimEnd { LineText.isWhitespace(it) }
+            repeatText(lines[index].text)?.let { text += " 🔁 $it" }
             if (due != null) text += marker("📅", due)
             if (done != null) text += marker("✅", done)
             lines[index] = lines[index].copy(text = text)

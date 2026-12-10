@@ -75,6 +75,17 @@ fun DashboardScreen(
                     }
                 }
                 section("Overdue", dashboard.overdue, dashboard, model, onOpenNote, showDate = true)
+                items(dashboard.earlierRepeats, key = { "earlier-${it.id}" }) { earlier ->
+                    Text(
+                        "${earlier.count} earlier days of \"${earlier.text}\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenNote(earlier.note.id) }
+                            .padding(horizontal = 4.dp, vertical = 12.dp),
+                    )
+                }
                 section("Today", dashboard.dueToday, dashboard, model, onOpenNote)
                 dashboard.upcoming.forEach { (day, items) ->
                     section(Dashboard.dayLabel(day, today), items, dashboard, model, onOpenNote)
@@ -99,6 +110,7 @@ fun DashboardScreen(
                         items(dashboard.completed, key = { "completed-${it.id}" }) { item ->
                             val caption = listOfNotNull(
                                 item.doneOn?.let { Dashboard.dayLabel(it, dashboard.today) } ?: "Earlier",
+                                item.recurrence?.let { "Repeats $it" },
                                 dashboard.notesById[item.noteId]?.displayTitle,
                             ).joinToString(" · ")
                             AgendaRow(item, caption, onToggle = { model.toggle(item) }, onOpen = { onOpenNote(item.noteId) })
@@ -135,6 +147,7 @@ private fun LazyListScope.section(
         val note = dashboard.notesById[item.noteId]
         val caption = listOfNotNull(
             if (showDate) item.date?.let { Dashboard.dayLabel(it, dashboard.today) } else null,
+            item.recurrence?.let { "Repeats $it" },
             if (showNote) note?.displayTitle else null,
         ).joinToString(" · ")
         AgendaRow(item, caption, onToggle = { model.toggle(item) }, onOpen = { onOpenNote(item.noteId) })
