@@ -174,17 +174,47 @@ internal sealed class SettingsWindow : Window
     {
         var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Choose where to keep your notes", AllowMultiple = false });
         if (picked.Count == 0 || picked[0].TryGetLocalPath() is not { } path) return;
+        if (string.Equals(Path.GetFullPath(path), Path.GetFullPath(_state.Settings.NotesDirectory), StringComparison.OrdinalIgnoreCase)) return;
         try
         {
-            var moved = _state.Store.RelocateStorage(path);
-            RefreshFolder();
-            await Dialogs.ShowMessageAsync(this, "Notes folder changed", moved == 0
+            // What is typed and not yet saved goes to disk first, so it moves with the rest
+            _state.FlushEditor?.Invoke();
+            var count = await Task.Run(() => _state.Store.NotesToRelocate(path));
+            var move = false;
+            if (count > 0)
+            {
+                // The person decides: a folder that already holds these notes (synced from another device) is
+                // used as it is, and moving notes into it would double them
+                var choice = await Dialogs.ChooseAsync(this, "Move your notes?",
+                    $"Move your {count} note{(count == 1 ? "" : "s")}, with their pictures and projects, into\n{path}\n\nor use that folder as it is? Choose \"Use Without Moving\" when the folder already has your notes, for example from another device. Your notes then stay where they are now.",
+                    "Move Notes Here", "Use Without Moving");
+                if (choice is null) return;
+                move = choice.Value;
+            }
+            _folder.Text = move ? "Moving your notes…" : path;
+            IsEnabled = false;
+            var result = await _state.Store.RelocateAsync(path, move: move);
+            var message = result.Notes == 0
                 ? "Scattered Notes now uses this folder."
-                : $"Moved {moved} note{(moved == 1 ? "" : "s")} into the new folder.");
+                : $"Moved {result.Notes} note{(result.Notes == 1 ? "" : "s")}{(result.OtherFiles > 0 ? $" and {result.OtherFiles} other file{(result.OtherFiles == 1 ? "" : "s")}" : "")} into the new folder.";
+            if (result.LeftBehind.Count > 0)
+            {
+                message += $"\n\n{result.LeftBehind.Count} file{(result.LeftBehind.Count == 1 ? " was" : "s were")} left in the old folder, because the new folder has another file of the same name:\n"
+                    + string.Join("\n", result.LeftBehind.Take(8)) + (result.LeftBehind.Count > 8 ? "\n…" : "");
+            }
+            IsEnabled = true;
+            RefreshFolder();
+            await Dialogs.ShowMessageAsync(this, "Notes folder changed", message);
         }
         catch (Exception e) when (e is NoteStore.RelocationException or IOException or UnauthorizedAccessException)
         {
-            await Dialogs.ShowMessageAsync(this, "Couldn't use that folder", e.Message);
+            IsEnabled = true;
+            RefreshFolder();
+            await Dialogs.ShowMessageAsync(this, "Couldn't use that folder", $"Nothing was moved. {e.Message}");
+        }
+        finally
+        {
+            IsEnabled = true;
         }
     }
 

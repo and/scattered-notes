@@ -9,10 +9,11 @@ namespace ScatteredNotes.App.Views;
 /// <summary>Small modal dialogs in the Windows 11 content dialog style.</summary>
 internal static class Dialogs
 {
-    private static Window MakeDialog(string title, Control content, Button primary, Button cancel)
+    private static Window MakeDialog(string title, Control content, Button primary, Button cancel, Button? second = null)
     {
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
         buttons.Children.Add(primary);
+        if (second is not null) buttons.Children.Add(second);
         buttons.Children.Add(cancel);
 
         var body = new StackPanel { Spacing = 16, Margin = new Thickness(24) };
@@ -49,6 +50,27 @@ internal static class Dialogs
         var dialog = MakeDialog(title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, confirm, new Button { Content = "Cancel" });
         confirm.Click += (_, _) => dialog.Close(true);
         return await dialog.ShowDialog<bool>(owner);
+    }
+
+    /// <summary>Offers two ways to go on, and Cancel. true for the first, false for the second, null when cancelled.</summary>
+    public static async Task<bool?> ChooseAsync(Window owner, string title, string message, string firstLabel, string secondLabel)
+    {
+        var first = new Button { Content = firstLabel, Classes = { "accent" } };
+        var second = new Button { Content = secondLabel };
+        var dialog = MakeDialog(title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, first, new Button { Content = "Cancel" }, second);
+        bool? choice = null;
+        first.Click += (_, _) =>
+        {
+            choice = true;
+            dialog.Close(true);
+        };
+        second.Click += (_, _) =>
+        {
+            choice = false;
+            dialog.Close(true);
+        };
+        await dialog.ShowDialog<bool>(owner);
+        return choice;
     }
 
     /// <summary>Asks for a project or area name and icon. null when cancelled.</summary>
