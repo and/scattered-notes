@@ -138,6 +138,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(io) { openFolder() }
     }
 
+    override fun onCleared() {
+        updater.close()
+    }
+
     private companion object {
         const val KEY_TREE = AppFolder.KEY_TREE
     }

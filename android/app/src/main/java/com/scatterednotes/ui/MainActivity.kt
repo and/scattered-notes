@@ -58,7 +58,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         sharedText.value = intent.sharedText()
         if (intent.opensDashboard()) dashboardRequests.value++
-        if (intent.action == Updater.ACTION_INSTALL_STATUS) model.updater.onInstallStatus(intent)
         model.updater.checkIfDue()
         // Sets the morning summary's alarm again, in case Android dropped it
         MorningReminder.schedule(this)
@@ -74,10 +73,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        if (intent.action == Updater.ACTION_INSTALL_STATUS) {
-            model.updater.onInstallStatus(intent)
-            return
-        }
         if (intent.opensDashboard()) dashboardRequests.value++
         sharedText.value = intent.sharedText()
     }

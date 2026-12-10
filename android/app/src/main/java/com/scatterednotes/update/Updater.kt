@@ -1,12 +1,14 @@
 package com.scatterednotes.update
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import com.scatterednotes.BuildConfig
 import com.scatterednotes.core.Release
-import com.scatterednotes.ui.MainActivity
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +42,31 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
 
     private val installedVersion: String =
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
+
+    /** The install session this app handed to Android and has not heard back about; only its result is taken */
+    @Volatile
+    private var pendingSession: Int? = null
+
+    /**
+     * Hears the installer's result. It is not exported, so only Android and this app can reach it:
+     * the result can carry a screen to open, and no other app may choose what this app opens.
+     */
+    private val statusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = onInstallStatus(intent)
+    }
+
+    init {
+        if (isAvailable) {
+            ContextCompat.registerReceiver(
+                context, statusReceiver, IntentFilter(ACTION_INSTALL_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
+    /** Stops listening for the installer; call when the owner goes away */
+    fun close() {
+        if (isAvailable) runCatching { context.unregisterReceiver(statusReceiver) }
+    }
 
     /** Checks at most every 20 hours, like the desktop apps. */
     fun checkIfDue() {
@@ -95,20 +122,27 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    /** Called with the installer's result, delivered to [MainActivity]. */
-    fun onInstallStatus(intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+    private fun onInstallStatus(intent: Intent) {
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        when (InstallStatus.step(status, session, pendingSession)) {
+            InstallStatus.Step.IGNORE -> {}
+            InstallStatus.Step.ASK_USER -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
             // On success Android replaces and restarts the app, so this is only reached when it wasn't installed
-            PackageInstaller.STATUS_SUCCESS -> _state.value = State.Idle
-            PackageInstaller.STATUS_FAILURE_ABORTED -> _state.value = State.Idle
-            else -> _state.value = State.Failed(
-                intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "The update couldn't be installed.",
-            )
+            InstallStatus.Step.DONE -> {
+                pendingSession = null
+                _state.value = State.Idle
+            }
+            InstallStatus.Step.FAILED -> {
+                pendingSession = null
+                _state.value = State.Failed(
+                    intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "The update couldn't be installed.",
+                )
+            }
         }
     }
 
@@ -147,13 +181,12 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
                 apk.inputStream().use { it.copyTo(out) }
                 session.fsync(out)
             }
-            val status = Intent(context, MainActivity::class.java)
-                .setAction(ACTION_INSTALL_STATUS)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            // Mutable so the installer can add its result to the intent
-            val pending = PendingIntent.getActivity(
+            // Sent to this app only. Mutable so the installer can add its result to the intent
+            val status = Intent(ACTION_INSTALL_STATUS).setPackage(context.packageName)
+            val pending = PendingIntent.getBroadcast(
                 context, sessionId, status, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
+            pendingSession = sessionId
             session.commit(pending.intentSender)
         }
     }
@@ -161,7 +194,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope) {
     companion object {
         /** Whether this build updates itself from GitHub; false in the Google Play build. */
         val isAvailable: Boolean get() = BuildConfig.UPDATES_FROM_GITHUB
-        const val ACTION_INSTALL_STATUS = "com.scatterednotes.action.INSTALL_STATUS"
+        private const val ACTION_INSTALL_STATUS = "com.scatterednotes.action.INSTALL_STATUS"
         private const val RELEASES_API = "https://api.github.com/repos/and/scattered-notes/releases/latest"
         private const val KEY_LAST_CHECK = "lastCheck"
         private const val KEY_SKIPPED = "skippedVersion"
