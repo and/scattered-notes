@@ -17,7 +17,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,16 +71,13 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
     if (followed != draft) draft = followed
 
     // Saves only what was typed, so leaving a note never puts an older version back over one saved
-    // on another device. A note emptied here is removed when leaving rather than kept as a blank file
+    // on another device. An emptied note is not written: see `close`
     val save: (Boolean) -> Unit = save@{ leaving ->
         val current = draft
         val newTitle = current.title ?: return@save
         val newContent = current.content ?: return@save
         if (discarded) return@save
-        if (current.isBlank) {
-            if (leaving) model.deleteEmptied(id)
-            return@save
-        }
+        if (current.isBlank) return@save
         if (!current.isEdited) return@save
         // One save at a time while the note is open; when leaving, what was typed since goes after it
         if (!leaving && (current.isSaving || current.saveFailed)) return@save
@@ -104,7 +104,19 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
         delay(800)
         latestSave(false)
     }
+    // Also runs when Android rebuilds the screen (the phone is turned, the window resized, the theme
+    // changed), so it only saves. Nothing is ever deleted here
     DisposableEffect(noteId) { onDispose { latestSave(true) } }
+
+    // A note emptied here is removed rather than kept as a blank file, but only when the person leaves it
+    val close = {
+        if (draft.isLoaded && draft.isBlank && !discarded) {
+            discarded = true
+            model.deleteEmptied(id)
+        }
+        onClose()
+    }
+    BackHandler(onBack = close)
     LaunchedEffect(noteId, note != null) {
         if (isNew || (note != null && note.content.isEmpty())) focus.requestFocus()
     }
@@ -115,7 +127,7 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
             TopAppBar(
                 title = { Text(note?.destinationDisplay ?: "") },
                 navigationIcon = {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
+                    IconButton(onClick = close) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
                 },
                 actions = {
                     if (note != null) {
@@ -202,15 +214,22 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
     }
 }
 
-/** Shows what [AppViewModel.problem] reports, such as a note that could not be saved, in a screen's snackbar. */
+/**
+ * Shows what [AppViewModel.notice] reports, such as a note that could not be saved, in a screen's snackbar.
+ * One with something to do about it, such as Undo after a delete, stays longer.
+ */
 @Composable
 fun problemSnackbar(model: AppViewModel): SnackbarHostState {
     val host = androidx.compose.runtime.remember { SnackbarHostState() }
-    val problem by model.problem.collectAsState()
-    LaunchedEffect(problem) {
-        val message = problem ?: return@LaunchedEffect
-        host.showSnackbar(message)
-        model.problemShown()
+    val notice by model.notice.collectAsState()
+    LaunchedEffect(notice) {
+        val current = notice ?: return@LaunchedEffect
+        val result = host.showSnackbar(
+            current.message, current.action,
+            duration = if (current.action == null) SnackbarDuration.Short else SnackbarDuration.Long,
+        )
+        model.noticeShown()
+        if (result == SnackbarResult.ActionPerformed) current.onAction()
     }
     return host
 }

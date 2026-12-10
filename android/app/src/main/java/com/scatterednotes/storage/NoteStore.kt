@@ -285,19 +285,8 @@ class NoteStore(
             updated = updated.copy(filePath = (destination + fileName).joinToString("/"))
         }
 
-        val text = NoteFormat.serialize(updated)
         val path = (destination + fileName).joinToString("/")
-        // Kept until the write has ended. When the write fails the text stays kept, and is written the next
-        // time the folder is read
-        journal?.begin(path, text, if (stale == null) fileCache[path]?.digest else null)
-        dir.write(fileName, text)
-        journal?.done(path)
-        // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
-        updated.filePath?.let { path ->
-            val entry = try { dir.file(fileName) } catch (_: IOException) { null }
-            if (entry != null) fileCache[path] = CachedFile(entry.modified, entry.size, NoteFormat.parse(text, path, entry.modified), digest(text))
-            else fileCache.remove(path)
-        }
+        writeFile(dir, path, NoteFormat.serialize(updated), if (stale == null) fileCache[path]?.digest else null)
         if (stale != null && stale != updated.filePath) {
             // The note is safely in its new place; an old file that cannot be removed now is only a duplicate
             try {
@@ -308,6 +297,42 @@ class NoteStore(
 
         notes = sorted(notes.filter { it.id != updated.id } + updated)
         return true
+    }
+
+    /** Writes [text] as the file at [path] in [dir]; [base] is the digest of the file as known before, null for a new one. */
+    private fun writeFile(dir: NoteFolder, path: String, text: String, base: String?) {
+        val fileName = path.substringAfterLast('/')
+        // Kept until the write has ended. When the write fails the text stays kept, and is written the next
+        // time the folder is read
+        journal?.begin(path, text, base)
+        dir.write(fileName, text)
+        journal?.done(path)
+        // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
+        val entry = try { dir.file(fileName) } catch (_: IOException) { null }
+        if (entry != null) fileCache[path] = CachedFile(entry.modified, entry.size, NoteFormat.parse(text, path, entry.modified), digest(text))
+        else fileCache.remove(path)
+    }
+
+    /**
+     * Puts back a note that was deleted, as it was: same text, same dates, and its old file name when that is
+     * still free. Returns false when it could not be written.
+     */
+    fun restore(note: Note): Boolean = try {
+        val destination = directory(note.categoryType, note.targetName)
+        val dir = folder(destination, create = true)
+        val name = dir?.let { note.filePath?.substringAfterLast('/')?.takeIf { old -> dir.file(old) == null } ?: uniqueFileName(note, dir) }
+        if (dir == null || name == null) {
+            false
+        } else {
+            val restored = note.copy(filePath = (destination + name).joinToString("/"))
+            writeFile(dir, restored.filePath!!, NoteFormat.serialize(restored), null)
+            notes = sorted(notes.filter { it.id != restored.id } + restored)
+            true
+        }
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 
     /** Removes the note's file and the note. Returns false, keeping the note, when the folder cannot be reached. */
