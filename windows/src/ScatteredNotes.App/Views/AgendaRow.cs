@@ -87,7 +87,17 @@ internal static class AgendaRow
         row.Children.Add(middle);
 
         // Focusable, so the Dashboard can be walked with the arrow keys; the keyboard row looks like the hovered one
-        var hover = new Border { CornerRadius = new CornerRadius(8), Child = row, Background = Brushes.Transparent, Focusable = true };
+        // The frame shows where the keyboard is (see the agendaRow style); the margin keeps the row where it was
+        var hover = new Border
+        {
+            Classes = { "agendaRow" },
+            CornerRadius = new CornerRadius(8),
+            Child = row,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(2),
+            Margin = new Thickness(-2),
+            Focusable = true,
+        };
         Avalonia.Automation.AutomationProperties.SetName(hover, item.Text);
         bool pointer = false, focused = false;
         void Highlight()
