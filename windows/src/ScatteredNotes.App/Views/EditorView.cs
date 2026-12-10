@@ -155,7 +155,7 @@ internal sealed class EditorView : UserControl
             LineHeight = state.Settings.EditorFontSize * 1.5,
             VerticalAlignment = VerticalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Top,
-        };
+        }.PastesWithOwnLineEndings();
         _text.Resources["TextControlBackgroundFocused"] = Brushes.Transparent;
         _text.Resources["TextControlBackgroundPointerOver"] = Brushes.Transparent;
         _text.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);
