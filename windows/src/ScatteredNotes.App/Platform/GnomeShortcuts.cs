@@ -24,17 +24,22 @@ internal static class GnomeShortcuts
     private static string EntryPath(HotKeyAction action) =>
         PathPrefix + (action == HotKeyAction.QuickCapture ? "scattered-notes-capture/" : "scattered-notes-search/");
 
-    /// <summary>Adds or updates the shortcut. False when GNOME isn't available or another custom shortcut already uses the keys.</summary>
+    /// <summary>Adds or updates the shortcut. False when GNOME isn't available, or GNOME itself or another custom shortcut already uses the keys.</summary>
     public static bool Register(HotKeyAction action, HotKeyShortcut shortcut)
     {
         if (!IsAvailable || !shortcut.IsValidGlobal || Environment.ProcessPath is not { } exe) return false;
         if (Accelerator(shortcut) is not { } accelerator) return false;
 
+        // GNOME's own shortcut on these keys would win, and this one would be set and do nothing
+        if (GnomeBindings.Schemas.Any(schema => Gsettings("list-recursively", schema) is { } listing && GnomeBindings.UsedBy(listing, accelerator) is not null))
+            return false;
+
         var path = EntryPath(action);
         var paths = ReadPaths();
         foreach (var other in paths.Where(p => p != path && !p.StartsWith(PathPrefix + "scattered-notes-", StringComparison.Ordinal)))
         {
-            if (string.Equals(ParseString(Gsettings("get", $"{EntrySchema}:{other}", "binding")), accelerator, StringComparison.OrdinalIgnoreCase))
+            // The same keys may be written with the modifiers in another order
+            if (ParseString(Gsettings("get", $"{EntrySchema}:{other}", "binding")) is { } binding && GnomeBindings.Normalized(binding) == GnomeBindings.Normalized(accelerator))
                 return false;
         }
 
