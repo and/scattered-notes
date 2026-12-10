@@ -35,8 +35,12 @@ data class NotesState(
     val folderProblem: String? = null,
 )
 
-/** How a save ended: the note as written, or null when it could not be written, and the first state that holds it. */
-data class SaveResult(val note: Note?, val revision: Long)
+/**
+ * How a save ended: the note as written, or null when it could not be written, and the first state that holds it.
+ * With [changedElsewhere] nothing was written: [note] is the newer version found in the file, which was changed
+ * on another device or in another app since it was read.
+ */
+data class SaveResult(val note: Note?, val revision: Long, val changedElsewhere: Boolean = false)
 
 /**
  * Owns the note store and runs every file operation on one background thread, in order, so the UI never
@@ -128,25 +132,56 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
      * moment, not onto the copy a screen was showing, so a pin or a tick made just before is kept.
      * [onDone] hears how it ended, on the main thread. With [create] a note not in the store yet is made;
      * otherwise a note that is gone, deleted on another device for one, is not put back.
+     *
+     * A file changed elsewhere since it was read is not written over: the newer version is read and handed
+     * to [onDone], which decides what becomes of the typing (see [keepCopy]).
      */
     fun saveText(id: UUID, title: String, content: String, create: Boolean, onDone: (SaveResult) -> Unit = {}) {
         viewModelScope.launch(io) {
-            val base = store.notes.firstOrNull { it.id == id } ?: if (create) Note(id = id) else null
-            val saved = base != null &&
-                store.save(base.copy(title = title, content = content, tags = Mentions.names(Mentions.Kind.TAG, content)))
+            val newer = try {
+                store.newerOnDisk(id)
+            } catch (_: Exception) {
+                null
+            }
+            val saved = newer == null && run {
+                val base = store.notes.firstOrNull { it.id == id } ?: if (create) Note(id = id) else null
+                base != null && store.save(base.copy(title = title, content = content, tags = Mentions.names(Mentions.Kind.TAG, content)))
+            }
             publish()
-            if (!saved) _problem.value = "The note couldn't be saved. Check the notes folder in Settings."
-            val result = SaveResult(if (saved) store.notes.firstOrNull { it.id == id } else null, revision)
+            if (newer == null && !saved) _problem.value = "The note couldn't be saved. Check the notes folder in Settings."
+            val result = SaveResult(newer ?: if (saved) store.notes.firstOrNull { it.id == id } else null, revision, newer != null)
             launch(Dispatchers.Main) { onDone(result) }
         }
+    }
+
+    /**
+     * Keeps what was typed in a note as a note of its own beside it, named "<title> (conflicting copy)" as on
+     * the Mac and Windows, when the note itself was changed elsewhere meanwhile. Neither version is lost.
+     */
+    fun keepCopy(id: UUID, title: String, content: String) = onStore {
+        val beside = notes.firstOrNull { it.id == id }
+        val name = (title.trim().ifEmpty { Note(content = content).displayTitle }) + " (conflicting copy)"
+        createNote(name, content, beside?.categoryType ?: CategoryType.INBOX, beside?.targetName, Mentions.names(Mentions.Kind.TAG, content))
+        _problem.value = "This note was changed on another device. What you typed here is kept as \"$name\"."
     }
 
     /** Deletes the note with this ID as the store has it, so one saved a moment ago is found too. */
     fun delete(id: UUID) = onStore { notes.firstOrNull { it.id == id }?.let { delete(it) } }
 
-    fun togglePin(id: UUID) = onStore { notes.firstOrNull { it.id == id }?.let { togglePin(it) } }
+    /** Removes a note emptied in its editor, unless its file was changed elsewhere meanwhile and so is not empty. */
+    fun deleteEmptied(id: UUID) = onStore { if (newerOnDisk(id) == null) notes.firstOrNull { it.id == id }?.let { delete(it) } }
 
-    fun toggle(item: AgendaItem) = onStore { toggleChecklistItem(item.noteId, item.lineIndex) }
+    fun togglePin(id: UUID) = onStore {
+        // The pin goes onto the newest version of the note
+        newerOnDisk(id)
+        notes.firstOrNull { it.id == id }?.let { togglePin(it) }
+    }
+
+    fun toggle(item: AgendaItem) = onStore {
+        if (!toggleChecklistItem(item.noteId, item.lineIndex)) {
+            _problem.value = "That note has changed since it was read. Check the list and tick it again."
+        }
+    }
 
     fun capture(text: String, category: CategoryType, targetName: String?, tags: List<String>) =
         onStore { createNote(content = text, category = category, targetName = targetName, tags = tags) }

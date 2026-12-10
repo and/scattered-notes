@@ -79,4 +79,15 @@ class EditorDraftTests {
         assertTrue(draft.isBlank)
         assertFalse(draft.isEdited)
     }
+
+    @Test
+    fun aNewerVersionFromElsewhereTakesTheFields() {
+        val elsewhere = stored.copy(content = "buy milk\nbuy bread")
+        val draft = opened().typed(content = "buy milk and eggs").sending().typed(content = "buy milk and eggs!")
+            .replaced(elsewhere, revision = 3)
+        assertEquals(elsewhere.content, draft.content)
+        assertFalse(draft.isEdited)
+        assertFalse(draft.isSaving)
+        assertEquals("an older state does not bring the old text back", elsewhere.content, draft.following(stored, revision = 2).content)
+    }
 }

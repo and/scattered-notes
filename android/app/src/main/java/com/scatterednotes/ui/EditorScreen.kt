@@ -75,7 +75,7 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
         val newContent = current.content ?: return@save
         if (discarded) return@save
         if (current.isBlank) {
-            if (leaving) model.delete(id)
+            if (leaving) model.deleteEmptied(id)
             return@save
         }
         if (!current.isEdited) return@save
@@ -83,7 +83,19 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
         if (!leaving && (current.isSaving || current.saveFailed)) return@save
         draft = current.sending()
         model.saveText(id, newTitle, newContent, create = isNew) { result ->
-            draft = if (result.note != null) draft.saved(result.note, result.revision) else draft.failed()
+            val mine = draft
+            draft = when {
+                result.note == null -> mine.failed()
+                result.changedElsewhere -> {
+                    // Changed on another device while something typed here was not saved: the newer version
+                    // stays in the note and the typing is kept beside it, so neither is lost
+                    if (mine.title != result.note.title || mine.content != result.note.content) {
+                        model.keepCopy(id, mine.title.orEmpty(), mine.content.orEmpty())
+                    }
+                    mine.replaced(result.note, result.revision)
+                }
+                else -> mine.saved(result.note, result.revision)
+            }
         }
     }
     val latestSave by rememberUpdatedState(save)

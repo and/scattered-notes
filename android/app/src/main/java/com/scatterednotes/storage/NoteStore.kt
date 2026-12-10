@@ -10,6 +10,7 @@ import com.scatterednotes.core.Note
 import com.scatterednotes.core.NoteFormat
 import com.scatterednotes.core.ProjectArea
 import java.io.IOException
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -22,7 +23,8 @@ import java.util.UUID
  * the Inbox tagged with the area's name. The Mac app removes the emptied area folders.
  *
  * Data safety rules: a moved note's new file is written before the old one is removed; loading never writes a
- * note file; files that cannot be read are left alone; a folder that cannot be reached is an error, never an
+ * note file; files that cannot be read are left alone; a file changed elsewhere since it was read is read again
+ * before anything is written to it (see [newerOnDisk]); a folder that cannot be reached is an error, never an
  * empty list of notes.
  */
 class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.systemDefault()) {
@@ -31,8 +33,15 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
     var projects: List<ProjectArea> = emptyList()
         private set
 
-    /** Parsed notes by path, reused while a file's modification time and size are unchanged. */
-    private data class CachedFile(val modified: Instant?, val size: Long, val note: Note)
+    /**
+     * Each file as the store last read or wrote it, by path: its parsed note, reused while the file's
+     * modification time and size are unchanged, and a digest of its text, which tells a file really changed
+     * elsewhere from one whose time a sync app merely touched.
+     */
+    private data class CachedFile(val modified: Instant?, val size: Long, val note: Note, val digest: String)
+
+    private fun digest(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
     private val fileCache = mutableMapOf<String, CachedFile>()
 
     /** Agenda items per note, valid while the note's text, creation time and stamps are unchanged. */
@@ -111,17 +120,57 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
                     cached.note
                 } else {
                     val raw = dir.read(file.name) ?: return@mapNotNull null
-                    NoteFormat.parse(raw, filePath, file.modified).also {
-                        fileCache[filePath] = CachedFile(file.modified, file.size, it)
+                    NoteFormat.parse(raw, filePath, file.modified, knownId = cached?.note?.id).also {
+                        fileCache[filePath] = CachedFile(file.modified, file.size, it, digest(raw))
                     }
                 }
-                // Frontmatter without a destination takes it from the folder
-                if (note.categoryType == CategoryType.INBOX && category != CategoryType.INBOX) {
-                    note.copy(categoryType = category, targetName = targetName)
-                } else {
-                    note
-                }
+                placed(note, category, targetName)
             }
+
+    /** Frontmatter without a destination takes it from the folder */
+    private fun placed(note: Note, category: CategoryType, targetName: String?): Note =
+        if (note.categoryType == CategoryType.INBOX && category != CategoryType.INBOX) {
+            note.copy(categoryType = category, targetName = targetName)
+        } else {
+            note
+        }
+
+    /**
+     * Reads the note's file again when it was changed elsewhere (another device, another app) since the store
+     * read or wrote it, and returns the note as it is now; null when the file is as the store knows it. Call
+     * it before changing a note, so a newer version is never saved over unseen. A file that is gone is not a
+     * newer version: saving writes the note back.
+     */
+    @Throws(IOException::class)
+    fun newerOnDisk(id: UUID): Note? {
+        val note = notes.firstOrNull { it.id == id } ?: return null
+        val path = note.filePath ?: return null
+        val cached = fileCache[path] ?: return null
+        val parts = path.split('/')
+        val name = parts.last()
+        val dir = folder(parts.dropLast(1), create = false) ?: return null
+        val entry = dir.file(name) ?: return null
+        if (entry.modified == cached.modified && entry.size == cached.size) return null
+        val raw = dir.read(name) ?: return null
+        val sum = digest(raw)
+        if (sum == cached.digest) {
+            // Only the file's time moved, as some sync apps do; the text is what the store wrote
+            fileCache[path] = cached.copy(modified = entry.modified, size = entry.size)
+            return null
+        }
+        val parsed = NoteFormat.parse(raw, path, entry.modified, knownId = note.id)
+        fileCache[path] = CachedFile(entry.modified, entry.size, parsed, sum)
+        val category = when (parts.first()) {
+            "Projects" -> CategoryType.PROJECT
+            "Areas" -> CategoryType.AREA
+            else -> CategoryType.INBOX
+        }
+        val newer = placed(parsed, category, if (category == CategoryType.INBOX) null else parts.getOrNull(1))
+        // The file's own ID may be another one now, e.g. a different note synced in under the same name
+        notes = sorted(notes.filter { it.id != note.id && it.id != newer.id } + newer)
+        agendaCache.remove(note.id)
+        return newer
+    }
 
     fun createNote(
         title: String = "",
@@ -173,7 +222,14 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
             updated = updated.copy(filePath = (destination + fileName).joinToString("/"))
         }
 
-        dir.write(fileName, NoteFormat.serialize(updated))
+        val text = NoteFormat.serialize(updated)
+        dir.write(fileName, text)
+        // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
+        updated.filePath?.let { path ->
+            val entry = try { dir.file(fileName) } catch (_: IOException) { null }
+            if (entry != null) fileCache[path] = CachedFile(entry.modified, entry.size, NoteFormat.parse(text, path, entry.modified), digest(text))
+            else fileCache.remove(path)
+        }
         if (stale != null && stale != updated.filePath) {
             // The note is safely in its new place; an old file that cannot be removed now is only a duplicate
             try {
@@ -200,9 +256,19 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
 
     fun togglePin(note: Note): Boolean = save(note.copy(isPinned = !note.isPinned))
 
-    fun toggleChecklistItem(noteId: UUID, lineIndex: Int) {
-        val note = notes.firstOrNull { it.id == noteId } ?: return
-        save(note.copy(content = Checklist.toggleLine(lineIndex, note.content)))
+    /**
+     * Flips the checkbox on a line of a note. Returns false when nothing was ticked: the note is gone, could
+     * not be written, or its file was changed elsewhere since it was read. In that case the newer text is
+     * read instead, since the line number was for the older one.
+     */
+    fun toggleChecklistItem(noteId: UUID, lineIndex: Int): Boolean {
+        try {
+            if (newerOnDisk(noteId) != null) return false
+        } catch (_: IOException) {
+            return false
+        }
+        val note = notes.firstOrNull { it.id == noteId } ?: return false
+        return save(note.copy(content = Checklist.toggleLine(lineIndex, note.content)))
     }
 
     /** To-dos and dated lines from every note, dated from when each line was written. */

@@ -19,6 +19,8 @@ interface NoteFolder {
     /** The folders and files here. Both throw [IOException] when the folder cannot be listed, e.g. it is gone. */
     fun folders(): List<NoteFolder>
     fun files(): List<FileEntry>
+    /** The file of that name as it is now, or null when there is none. Throws [IOException] like [files]. */
+    fun file(name: String): FileEntry? = files().firstOrNull { it.name == name }
     /** The folder of that name, made when [create] is set; null when there is none. Throws [IOException] when it cannot be reached or made. */
     fun folder(name: String, create: Boolean): NoteFolder?
     /** The file's text, or null when it cannot be read */
@@ -37,6 +39,9 @@ class LocalFolder(private val dir: File) : NoteFolder {
     override fun files(): List<FileEntry> =
         dir.listFiles()?.filter { it.isFile }?.map { FileEntry(it.name, Instant.ofEpochMilli(it.lastModified()), it.length()) }
             ?: emptyList()
+
+    override fun file(name: String): FileEntry? =
+        File(dir, name).takeIf { it.isFile }?.let { FileEntry(it.name, Instant.ofEpochMilli(it.lastModified()), it.length()) }
 
     override fun folder(name: String, create: Boolean): NoteFolder? {
         val child = File(dir, name)
