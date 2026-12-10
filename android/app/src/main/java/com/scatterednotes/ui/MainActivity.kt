@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -163,11 +167,15 @@ fun ScatteredNotesApp(model: AppViewModel, sharedText: String?, onSharedTextUsed
             }
         },
     ) { padding ->
-        val modifier = Modifier.padding(padding)
-        when (tab) {
-            Tab.DASHBOARD -> DashboardScreen(model, state, onOpenNote = open, onCapture = { capturing = true }, modifier = modifier)
-            Tab.NOTES -> NotesScreen(model, state, onOpenNote = open, onNewNote = { openNote = NEW_NOTE }, modifier = modifier)
-            Tab.SETTINGS -> SettingsScreen(model, folderName, modifier = modifier)
+        Column(Modifier.padding(padding)) {
+            state.folderProblem?.let { problem ->
+                FolderProblem(problem, onOpenSettings = if (tab == Tab.SETTINGS) null else ({ tab = Tab.SETTINGS }))
+            }
+            when (tab) {
+                Tab.DASHBOARD -> DashboardScreen(model, state, onOpenNote = open, onCapture = { capturing = true })
+                Tab.NOTES -> NotesScreen(model, state, onOpenNote = open, onNewNote = { openNote = NEW_NOTE })
+                Tab.SETTINGS -> SettingsScreen(model, folderName)
+            }
         }
     }
 
@@ -183,6 +191,17 @@ fun ScatteredNotesApp(model: AppViewModel, sharedText: String?, onSharedTextUsed
                 onSharedTextUsed()
             },
         )
+    }
+}
+
+/** Says that the notes folder cannot be read, above every tab, with the way to Settings where another is chosen. */
+@Composable
+private fun FolderProblem(problem: String, onOpenSettings: (() -> Unit)?) {
+    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(problem, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
+            if (onOpenSettings != null) TextButton(onClick = onOpenSettings) { Text("Open Settings") }
+        }
     }
 }
 

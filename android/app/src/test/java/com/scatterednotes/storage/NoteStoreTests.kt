@@ -4,9 +4,12 @@ import com.scatterednotes.core.CategoryType
 import com.scatterednotes.core.Note
 import com.scatterednotes.core.NoteFormat
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 class NoteStoreTests {
@@ -56,6 +59,56 @@ class NoteStoreTests {
             val reloaded = NoteStore(LocalFolder(root)).also { it.loadAll() }
             assertEquals(2, reloaded.agendaItems(reloaded.notes.single()).size)
             assertEquals(outside, file.readText())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    /** A folder that works until [broken] is set, like a picked folder whose storage went away */
+    private class Flaky(private val real: NoteFolder, private val broken: () -> Boolean) : NoteFolder {
+        private fun check() {
+            if (broken()) throw IOException("gone")
+        }
+        override val name get() = real.name
+        override fun folders(): List<NoteFolder> { check(); return real.folders().map { Flaky(it, broken) } }
+        override fun files(): List<FileEntry> { check(); return real.files() }
+        override fun folder(name: String, create: Boolean): NoteFolder? { check(); return real.folder(name, create)?.let { Flaky(it, broken) } }
+        override fun read(name: String): String? = if (broken()) null else real.read(name)
+        override fun write(name: String, text: String) { check(); real.write(name, text) }
+        override fun delete(name: String): Boolean { check(); return real.delete(name) }
+    }
+
+    @Test
+    fun aFolderThatCannotBeReachedIsAnErrorAndLosesNothing() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            var broken = false
+            val store = NoteStore(Flaky(LocalFolder(root)) { broken })
+            store.loadAll()
+            val note = store.createNote("Errands", "Buy tomatoes")
+
+            broken = true
+            assertThrows(IOException::class.java) { store.loadAll() }
+            assertEquals("the notes read before are still shown", listOf(note.id), store.notes.map { it.id })
+            assertFalse(store.save(note.copy(content = "Buy potatoes")))
+            assertFalse(store.createNote("New", "text").let { made -> store.notes.any { it.id == made.id } })
+            assertFalse(store.delete(note))
+            assertEquals(listOf(note.id), store.notes.map { it.id })
+
+            broken = false
+            store.loadAll()
+            assertEquals("Buy tomatoes", store.notes.single().content)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun readingAFolderMakesNoFoldersInIt() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            NoteStore(LocalFolder(root)).loadAll()
+            assertEquals(emptyList<String>(), root.list()!!.toList())
         } finally {
             root.deleteRecursively()
         }

@@ -14,6 +14,7 @@ import com.scatterednotes.core.ProjectArea
 import com.scatterednotes.storage.AppFolder
 import com.scatterednotes.storage.NoteStore
 import com.scatterednotes.update.Updater
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,8 @@ data class NotesState(
     val loaded: Boolean = false,
     /** Goes up each time the store is read again, so a screen can tell an older state from a newer one */
     val revision: Long = 0,
+    /** Set while the notes folder cannot be read, e.g. a picked folder that was removed; the notes shown are the last ones read */
+    val folderProblem: String? = null,
 )
 
 /** How a save ended: the note as written, or null when it could not be written, and the first state that holds it. */
@@ -65,6 +68,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Only read and written on the storage thread */
     private var revision = 0L
+    private var folderProblem: String? = null
 
     init {
         openFolder()
@@ -81,18 +85,43 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun publish() {
         revision++
-        _state.value = NotesState(store.notes, store.projects, store.agendaItems(), loaded = true, revision = revision)
+        _state.value = NotesState(
+            store.notes, store.projects, store.agendaItems(), loaded = true, revision = revision, folderProblem = folderProblem,
+        )
     }
 
+    /**
+     * Runs [action] on the store. A folder that fails in a way the store did not expect is reported, not
+     * left to stop the app: the app has to stay usable so another folder can be chosen.
+     */
     private fun onStore(action: NoteStore.() -> Unit) {
         viewModelScope.launch(io) {
-            store.action()
+            try {
+                store.action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _problem.value = "That couldn't be done. Check the notes folder in Settings."
+            }
             publish()
         }
     }
 
     /** Re-reads the folder, picking up notes changed on other devices. */
-    fun reload() = onStore { loadAll() }
+    fun reload() = onStore { read() }
+
+    private fun NoteStore.read() {
+        folderProblem = try {
+            loadAll()
+            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // IOException from a folder that is gone; anything else a provider throws means the same to the person
+            "The notes folder can't be reached. It may have been moved, renamed or deleted, or its storage or app " +
+                "is missing. Choose the folder again in Settings."
+        }
+    }
 
     /**
      * Saves what was typed in a note's editor. The text goes onto the note as the store has it at that
@@ -125,7 +154,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun useFolder(tree: Uri) {
         val resolver = getApplication<Application>().contentResolver
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        resolver.takePersistableUriPermission(tree, flags)
+        try {
+            resolver.takePersistableUriPermission(tree, flags)
+        } catch (_: SecurityException) {
+            // Some folders, such as ones of a cloud app, cannot be kept after the picker closes
+            _problem.value = "Android doesn't let apps keep using that folder. Choose another one."
+            return
+        }
         pickedTree()?.takeIf { it != tree }?.let { old ->
             runCatching { resolver.releasePersistableUriPermission(old, flags) }
         }
