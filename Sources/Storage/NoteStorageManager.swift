@@ -5,7 +5,12 @@ import SwiftUI
 
 @MainActor
 public final class NoteStorageManager: ObservableObject {
+    #if os(iOS)
+    // The phone shows its first screen at once and fills in the notes: see `readNotesInBackground`
+    public static let shared = NoteStorageManager(readsInBackground: true)
+    #else
     public static let shared = NoteStorageManager()
+    #endif
     
     @Published public private(set) var notes: [Note] = [] {
         didSet {
@@ -97,11 +102,28 @@ public final class NoteStorageManager: ObservableObject {
     }
     private var peopleCache: [UUID: CachedPeople] = [:]
     
-    public init(settings: AppSettings = .shared, enableFileWatcher: Bool = true) {
+    /// True from launch until the notes have been read for the first time, when they are read in the
+    /// background. Until then `notes` is empty, which does not mean there are none.
+    @Published public private(set) var isReadingNotes = false
+    private var firstRead: Task<Void, Never>?
+
+    /// Returns once the notes have been read for the first time
+    public func whenNotesAreRead() async {
+        await firstRead?.value
+    }
+
+    /// `readsInBackground`: the first read of the folder, which opens every note's file, runs off the
+    /// main thread, so the first screen is there at once however many notes there are. `notes` fills in
+    /// when it is done (see `isReadingNotes`).
+    public init(settings: AppSettings = .shared, enableFileWatcher: Bool = true, readsInBackground: Bool = false) {
         self.settings = settings
         self.enableFileWatcher = enableFileWatcher
         setupDirectories()
-        loadAll()
+        if readsInBackground {
+            readNotesInBackground()
+        } else {
+            loadAll()
+        }
         if enableFileWatcher {
             startWatching()
             #if os(macOS)
@@ -207,7 +229,58 @@ public final class NoteStorageManager: ObservableObject {
     }
     public private(set) var loadStats = LoadStats()
 
+    /// Reads every note's file off the main thread, then lets `loadAll()` build the lists from what was
+    /// read: it finds each file already known and opens none.
+    private func readNotesInBackground() {
+        isReadingNotes = true
+        let root = rootURL
+        firstRead = Task { [weak self] in
+            let read = await Task.detached(priority: .userInitiated) { Self.readNoteFiles(in: root, of: root) }.value
+            guard let self else { return }
+            // The folder was changed meanwhile: what was read is of the old one
+            guard self.rootURL.standardizedFileURL == root.standardizedFileURL else {
+                self.isReadingNotes = false
+                self.loadAll()
+                return
+            }
+            for (path, file) in read where self.fileCache[path] == nil {
+                self.fileCache[path] = file
+            }
+            self.isReadingNotes = false
+            self.loadAll()
+        }
+    }
+
+    /// Every note file `loadAll()` would read, parsed: the notes folder and the folders in it, three
+    /// levels down (`Areas/<name>` is the deepest). Files that are only in iCloud are left for `loadAll()`.
+    private nonisolated static func readNoteFiles(in folder: URL, of root: URL, depth: Int = 0) -> [String: CachedFile] {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey]
+        guard let items = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else {
+            return [:]
+        }
+        var result: [String: CachedFile] = [:]
+        for item in items {
+            let values = try? item.resourceValues(forKeys: Set(keys))
+            if values?.isDirectory == true {
+                // The same way of making the folder's address as `loadAll()`, so the paths are the same text
+                if depth < 2 {
+                    let inner = folder.appendingPathComponent(item.lastPathComponent, isDirectory: true)
+                    result.merge(readNoteFiles(in: inner, of: root, depth: depth + 1)) { first, _ in first }
+                }
+                continue
+            }
+            guard item.pathExtension.lowercased() == "md", values?.ubiquitousItemDownloadingStatus != .notDownloaded,
+                  let modified = values?.contentModificationDate, let size = values?.fileSize,
+                  let content = try? String(contentsOf: item, encoding: .utf8) else { continue }
+            result[item.path] = CachedFile(modified: modified, size: size,
+                                           note: Note.parse(from: content, fileURL: item, idWhenMissing: stableID(forFile: item, in: root)))
+        }
+        return result
+    }
+
     public func loadAll() {
+        // The first read is still running; it ends with this very call
+        guard !isReadingNotes else { return }
         dateLogStore?.reload()
         let started = CFAbsoluteTimeGetCurrent()
         defer {

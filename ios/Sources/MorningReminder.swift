@@ -35,6 +35,8 @@ enum MorningReminder {
 
     /// Replaces the prepared notifications with ones worked out from the notes as they are now
     static func reschedule(storage: NoteStorageManager = .shared, now: Date = Date()) async {
+        // Just after launch the notes may still be on their way in; no notes yet is not "nothing planned"
+        await storage.whenNotesAreRead()
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(requestPrefix) }
         center.removePendingNotificationRequests(withIdentifiers: pending)

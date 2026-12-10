@@ -369,8 +369,8 @@ extension Note {
         var hasTitle = false
         var categoryType = CategoryType.inbox
         var targetName: String? = nil
-        var createdAt = Date()
-        var updatedAt = Date()
+        var writtenCreatedAt: Date?
+        var writtenUpdatedAt: Date?
         var tags: [String] = []
         var isPinned = false
         var extraFrontmatter = ""
@@ -431,11 +431,11 @@ extension Note {
                     isPinned = (val.lowercased() == "true")
                 case "created_at":
                     if let date = isoFormatter.date(from: val) ?? fallbackIsoFormatter.date(from: val) {
-                        createdAt = date
+                        writtenCreatedAt = date
                     }
                 case "updated_at":
                     if let date = isoFormatter.date(from: val) ?? fallbackIsoFormatter.date(from: val) {
-                        updatedAt = date
+                        writtenUpdatedAt = date
                     }
                 case "tags":
                     let cleaned = val.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
@@ -450,18 +450,20 @@ extension Note {
             extraFrontmatter = extra.joined(separator: "\n")
         }
         
-        // If fileURL is provided and dates weren't in frontmatter, infer from file attributes
-        if let url = fileURL {
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) {
-                if let modDate = attrs[.modificationDate] as? Date, updatedAt == createdAt {
-                    updatedAt = modDate
-                }
-                if let creatDate = attrs[.creationDate] as? Date, createdAt == updatedAt {
-                    createdAt = creatDate
-                }
-            }
+        // A date the file does not give is the file's own: when it was last changed, when it was made.
+        // (Two calls of `Date()` were compared here before to tell "not given"; they are never equal,
+        // so a file without dates got the moment it was read, a new one at each launch.)
+        var fileChanged: Date?
+        var fileMade: Date?
+        if let url = fileURL, writtenCreatedAt == nil || writtenUpdatedAt == nil,
+           let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) {
+            fileChanged = attrs[.modificationDate] as? Date
+            fileMade = attrs[.creationDate] as? Date
         }
-        
+        let now = Date()
+        let updatedAt = writtenUpdatedAt ?? fileChanged ?? writtenCreatedAt ?? now
+        let createdAt = writtenCreatedAt ?? fileMade ?? updatedAt
+
         // Tags written in the body count even when the frontmatter is older than the body, e.g.
         // after editing the file in another app
         var seenTags = Set(tags.map { $0.lowercased() })
