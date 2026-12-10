@@ -10,8 +10,9 @@ public final class NoteStorageManager: ObservableObject {
     @Published public private(set) var notes: [Note] = [] {
         didSet {
             allAgendaItems = nil
-            linkIndexCache = nil
-            relatedIndexCache = nil
+            // The indexes of the notes as they were stay, to be built on: see `linkIndex`
+            linkIndexIsCurrent = false
+            relatedIndexIsCurrent = false
         }
     }
     @Published public private(set) var projects: [ProjectArea] = []
@@ -65,20 +66,26 @@ public final class NoteStorageManager: ObservableObject {
     private var allAgendaDay: Date?
     private var linkIndexCache: NoteLinkIndex?
     private var relatedIndexCache: RelatedIndex?
+    private var linkIndexIsCurrent = false
+    private var relatedIndexIsCurrent = false
 
-    /// Which notes look related to which, rebuilt the first time it is asked for after the notes change
+    /// Which notes look related to which, brought up to date the first time it is asked for after the
+    /// notes change. Only the notes that changed are read again.
     public var relatedIndex: RelatedIndex {
-        if let cached = relatedIndexCache { return cached }
-        let built = RelatedIndex(notes: notes)
+        if relatedIndexIsCurrent, let cached = relatedIndexCache { return cached }
+        let built = RelatedIndex(notes: notes, reusing: relatedIndexCache)
         relatedIndexCache = built
+        relatedIndexIsCurrent = true
         return built
     }
 
-    /// Which notes mention which, rebuilt the first time it is asked for after the notes change
+    /// Which notes mention which, brought up to date the first time it is asked for after the notes
+    /// change. Only the notes that changed are read again, unless a title changed.
     public var linkIndex: NoteLinkIndex {
-        if let cached = linkIndexCache { return cached }
-        let built = NoteLinkIndex(notes: notes)
+        if linkIndexIsCurrent, let cached = linkIndexCache { return cached }
+        let built = NoteLinkIndex(notes: notes, reusing: linkIndexCache)
         linkIndexCache = built
+        linkIndexIsCurrent = true
         return built
     }
 

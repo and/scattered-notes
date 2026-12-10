@@ -226,4 +226,69 @@ final class NoteLinksTests: XCTestCase {
         let notes = (0..<2000).map { note("Topic number \($0)", String(repeating: "word another thing here ", count: 40) + "topic number \($0 / 2)") }
         measure { _ = NoteLinkIndex(notes: notes) }
     }
+
+    // MARK: Building on the index of the notes as they were
+
+    private func manyNotes(_ count: Int) -> [Note] {
+        let words = ["meeting", "budget", "Zürich", "plan", "review", "garden", "invoice", "résumé", "travel", "ideas",
+                     "project", "dentist", "school", "recipe", "holiday", "report", "client", "weekend", "birthday", "repair"]
+        return (0..<count).map { n in
+            var body = ""
+            for line in 0..<30 {
+                body += (0..<8).map { words[(n * 7 + line * 3 + $0 * 5) % words.count] }.joined(separator: " ") + " topic\(n % 97)\n"
+            }
+            body += "see [[Subject \((n + 1) % count)]] and subject \((n + 2) % count) #tag\(n % 7)\n"
+            return note("Subject \(n)", body, minutes: n)
+        }
+    }
+
+    private func assertSame(_ a: NoteLinkIndex, _ b: NoteLinkIndex, _ c: RelatedIndex, _ d: RelatedIndex, notes: [Note], _ what: String) {
+        for note in notes {
+            XCTAssertEqual(a.links(from: note.id), b.links(from: note.id), what)
+            XCTAssertEqual(a.backlinks(to: note.id), b.backlinks(to: note.id), what)
+            XCTAssertEqual(c.related(to: note.id), d.related(to: note.id), what)
+        }
+    }
+
+    func testAnIndexBuiltOnThePreviousOneIsTheSameAsOneBuiltFromNothing() {
+        var notes = manyNotes(60)
+        var links = NoteLinkIndex(notes: notes)
+        var related = RelatedIndex(notes: notes)
+        func step(_ what: String, _ change: (inout [Note]) -> Void) {
+            change(&notes)
+            links = NoteLinkIndex(notes: notes, reusing: links)
+            related = RelatedIndex(notes: notes, reusing: related)
+            assertSame(links, NoteLinkIndex(notes: notes), related, RelatedIndex(notes: notes), notes: notes, what)
+        }
+        step("nothing changed") { _ in }
+        step("a text changed") { $0[3].content += "now also subject 40 and the dentist recipe\n"; $0[3].updatedAt = base.addingTimeInterval(9_000) }
+        step("a text gains words that only one other note has") { $0[4].content += "topic11 topic12 topic12 kangaroo\n" }
+        step("and loses them again") { $0[4].content = $0[4].content.replacingOccurrences(of: "topic11 topic12 topic12 kangaroo\n", with: "") }
+        step("a tag changed without the text") { $0[6].tags = ["tag1", "extra"] }
+        step("a title changed") { $0[5].title = "Dentist recipe" }
+        step("a note deleted") { $0.remove(at: 7) }
+        step("a note added") { $0.append(note("Garden invoice", "about subject 3 and [[Dentist recipe]]", minutes: 500)) }
+        step("an untitled note's first line changed") {
+            $0.append(Note(title: "", content: "Holiday report\nsubject 9", updatedAt: base))
+        }
+        step("its first line changed again") { $0[$0.count - 1].content = "Weekend repair\nsubject 9" }
+        step("the order changed") { $0.reverse() }
+    }
+
+    func testSavingOneNoteDoesNotReadEveryNoteAgain() {
+        var notes = manyNotes(3000)
+        var start = Date()
+        let links = NoteLinkIndex(notes: notes)
+        let related = RelatedIndex(notes: notes)
+        let full = Date().timeIntervalSince(start)
+
+        notes[10].content += "one more line about the budget\n"
+        start = Date()
+        _ = NoteLinkIndex(notes: notes, reusing: links)
+        let linksAgain = Date().timeIntervalSince(start)
+        _ = RelatedIndex(notes: notes, reusing: related)
+        let again = Date().timeIntervalSince(start)
+        print("INDEXTIME full \(Int(full * 1000)) ms, after one save \(Int(again * 1000)) ms, of which links \(Int(linksAgain * 1000)) ms")
+        XCTAssertLessThan(again, full / 2, "bringing the indexes up to date after one save must cost far less than building them")
+    }
 }
