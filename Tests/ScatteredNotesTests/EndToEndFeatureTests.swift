@@ -362,6 +362,91 @@ final class EndToEndFeatureTests: XCTestCase {
     }
     
     @MainActor
+    func testRelocateStorageTakesEverythingTheAppKeepsInTheFolder() throws {
+        let fileManager = FileManager.default
+        let root = storageManager.rootURL
+        storageManager.createNote(title: "Inbox idea", content: "Call back\n![](attachments/photo.jpg)")
+        // A note at the top of the folder, a folder of the user's own with notes and a picture, a
+        // folder without notes, pictures, and the date history
+        try Note(title: "Top", content: "At the top").serializeToMarkdown()
+            .write(to: root.appendingPathComponent("Top.md"), atomically: true, encoding: .utf8)
+        let journal = root.appendingPathComponent("Journal", isDirectory: true)
+        try fileManager.createDirectory(at: journal, withIntermediateDirectories: true)
+        try Note(title: "Monday", content: "Slept well").serializeToMarkdown()
+            .write(to: journal.appendingPathComponent("Monday.md"), atomically: true, encoding: .utf8)
+        try Data("{\"icon\":\"book\"}".utf8).write(to: journal.appendingPathComponent(".metadata.json"))
+        try Data("scan".utf8).write(to: journal.appendingPathComponent("scan.pdf"))
+        let other = root.appendingPathComponent("Other", isDirectory: true)
+        try fileManager.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("sheet".utf8).write(to: other.appendingPathComponent("budget.csv"))
+        let pictures = root.appendingPathComponent("attachments", isDirectory: true)
+        try fileManager.createDirectory(at: pictures, withIntermediateDirectories: true)
+        try Data("picture".utf8).write(to: pictures.appendingPathComponent("photo.jpg"))
+        try Data("mine".utf8).write(to: pictures.appendingPathComponent("same-name.jpg"))
+        try Data("{\"old\":1}\n".utf8).write(to: root.appendingPathComponent(".date-log-mac.jsonl"))
+        try Data("{\"phone\":1}\n".utf8).write(to: root.appendingPathComponent(".date-log-phone.jsonl"))
+
+        let scratch = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: scratch) }
+        let newRoot = scratch.appendingPathComponent("Chosen", isDirectory: true)
+        // The chosen folder already has a picture of one name and a date history of one device
+        let newPictures = newRoot.appendingPathComponent("attachments", isDirectory: true)
+        try fileManager.createDirectory(at: newPictures, withIntermediateDirectories: true)
+        try Data("theirs".utf8).write(to: newPictures.appendingPathComponent("same-name.jpg"))
+        try Data("{\"new\":1}\n".utf8).write(to: newRoot.appendingPathComponent(".date-log-mac.jsonl"))
+
+        let moved = try storageManager.relocateStorage(to: newRoot, defaultRoot: scratch.appendingPathComponent("Default", isDirectory: true))
+
+        XCTAssertEqual(moved, 3)
+        XCTAssertEqual(Set(storageManager.notes.map(\.title)), ["Inbox idea", "Top", "Monday"])
+        XCTAssertTrue(fileManager.fileExists(atPath: newRoot.appendingPathComponent("Top.md").path))
+        XCTAssertTrue(fileManager.fileExists(atPath: newRoot.appendingPathComponent("Journal/Monday.md").path))
+        XCTAssertEqual(storageManager.projects.first { $0.name == "Journal" }?.customIcon, "book")
+        XCTAssertEqual(try Data(contentsOf: newPictures.appendingPathComponent("photo.jpg")), Data("picture".utf8))
+        // A picture never gets a new name and never replaces another: both stay where they were
+        XCTAssertEqual(try Data(contentsOf: newPictures.appendingPathComponent("same-name.jpg")), Data("theirs".utf8))
+        XCTAssertEqual(try Data(contentsOf: pictures.appendingPathComponent("same-name.jpg")), Data("mine".utf8))
+        XCTAssertEqual(try String(contentsOf: newRoot.appendingPathComponent(".date-log-mac.jsonl"), encoding: .utf8), "{\"new\":1}\n{\"old\":1}\n")
+        XCTAssertEqual(try String(contentsOf: newRoot.appendingPathComponent(".date-log-phone.jsonl"), encoding: .utf8), "{\"phone\":1}\n")
+        XCTAssertFalse(fileManager.fileExists(atPath: root.appendingPathComponent(".date-log-mac.jsonl").path))
+        // Files that are not the app's stay
+        XCTAssertTrue(fileManager.fileExists(atPath: journal.appendingPathComponent("scan.pdf").path))
+        XCTAssertTrue(fileManager.fileExists(atPath: other.appendingPathComponent("budget.csv").path))
+        XCTAssertFalse(fileManager.fileExists(atPath: newRoot.appendingPathComponent("Other").path))
+    }
+
+    @MainActor
+    func testRelocateStorageThatFailsPutsEveryNoteBack() throws {
+        let fileManager = FileManager.default
+        storageManager.createProject(name: "Website", icon: "globe")
+        let inboxNote = storageManager.createNote(title: "Inbox idea", content: "Call back")
+        let projectNote = storageManager.createNote(title: "Landing page", content: "Hero copy", category: .project, targetName: "Website")
+        try Note(title: "Top", content: "At the top").serializeToMarkdown()
+            .write(to: storageManager.rootURL.appendingPathComponent("Top.md"), atomically: true, encoding: .utf8)
+
+        let scratch = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let newRoot = scratch.appendingPathComponent("Chosen", isDirectory: true)
+        // Nothing can be put into the chosen folder's Projects folder
+        let locked = newRoot.appendingPathComponent("Projects", isDirectory: true)
+        try fileManager.createDirectory(at: locked, withIntermediateDirectories: true)
+        try fileManager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: locked.path)
+        addTeardownBlock {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: scratch)
+        }
+
+        XCTAssertThrowsError(try storageManager.relocateStorage(to: newRoot, defaultRoot: scratch.appendingPathComponent("Default", isDirectory: true)))
+
+        XCTAssertEqual(settings.notesDirectoryURL, tempDirectory)
+        XCTAssertEqual(Set(storageManager.notes.map(\.title)), ["Inbox idea", "Landing page", "Top"])
+        XCTAssertTrue(fileManager.fileExists(atPath: inboxNote.filePath!.path))
+        XCTAssertTrue(fileManager.fileExists(atPath: projectNote.filePath!.path))
+        XCTAssertEqual(storageManager.projects.first?.customIcon, "globe")
+        let left = fileManager.enumerator(at: newRoot, includingPropertiesForKeys: nil)?.compactMap { ($0 as? URL)?.lastPathComponent } ?? []
+        XCTAssertEqual(left, ["Projects"])
+    }
+
+    @MainActor
     func testRelocateStorageRejectsFolderInsideCurrentFolder() {
         storageManager.createNote(title: "Keep me", content: "Safe")
         let nested = storageManager.inboxURL.appendingPathComponent("Nested", isDirectory: true)
