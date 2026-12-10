@@ -84,6 +84,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var lostFolder: String? = null
 
+    private val _leftOnPhone = MutableStateFlow(0)
+    /**
+     * How many notes are in the app's own folder and not in the picked one. Picking a folder does not move
+     * the notes written before; without a word about them they would simply seem gone.
+     */
+    val leftOnPhone: StateFlow<Int> = _leftOnPhone.asStateFlow()
+
     init {
         openFolder()
     }
@@ -96,6 +103,35 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         lostFolder = problem
         store = NoteStore(root, journal = journal)
         reload()
+        findNotesLeftOnPhone()
+    }
+
+    /** The notes of the app's own folder that the picked folder does not have; none while the own folder is in use */
+    private fun NoteStore.notesLeftOnPhone(): List<Note> {
+        if (_folderName.value == null || folderProblem != null) return emptyList()
+        val own = NoteStore(AppFolder.own(getApplication()))
+        try {
+            own.loadAll()
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        val here = notes.map { it.id }.toSet()
+        return own.notes.filter { it.id !in here }
+    }
+
+    private fun findNotesLeftOnPhone() = onStore { _leftOnPhone.value = notesLeftOnPhone().size }
+
+    /** Copies the notes still only on the phone into the picked folder. They also stay on the phone. */
+    fun copyNotesFromPhone() = onStore {
+        val left = notesLeftOnPhone()
+        val copied = copyIn(left)
+        _leftOnPhone.value = left.size - copied
+        tell(
+            when {
+                copied == left.size -> if (copied == 1) "1 note copied." else "$copied notes copied."
+                else -> "$copied of ${left.size} notes copied. Check the notes folder and try again."
+            },
+        )
     }
 
     private fun publish() {

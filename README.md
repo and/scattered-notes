@@ -104,7 +104,7 @@ To build it from source instead, install the .NET 10 SDK (`curl -sSL https://dot
 - **From Google Play:** coming soon. Play updates the app itself. The Play and GitHub versions are the same app, so either can update the other.
 
 - The same four parts as on iPhone. Text shared from another app (**Share → Scattered Notes**) opens Quick Capture.
-- Notes are saved inside the app. To share them with a computer, choose **Settings → Choose Folder…** and pick a folder a sync app (for example Syncthing, Dropbox or OneDrive) keeps in step with your computer's notes folder.
+- Notes are saved inside the app. To share them with a computer, choose **Settings → Choose Folder…** and pick a folder a sync app (for example Syncthing, Dropbox or OneDrive) keeps in step with your computer's notes folder. Notes written before you chose a folder stay on the phone; Settings then offers to copy them into the chosen folder.
 - The app reloads when you switch back to it, and you can pull down to refresh. A note changed on another device is never saved over unseen: if that happens while you are typing in it, the newer version stays in the note and what you typed is kept beside it as "<title> (conflicting copy)".
 - **Morning summary:** turn on **Settings → Morning summary**, allow notifications, and pick a time. The summary is worked out from the notes at that moment. On Android 14 and later, tap **Allow Exact Time** once, or Android may send it up to an hour late.
 
