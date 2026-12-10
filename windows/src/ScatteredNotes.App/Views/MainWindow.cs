@@ -60,6 +60,15 @@ internal sealed class MainWindow : Window
         // Most failed saves are a file held for a moment by a sync client or antivirus, and the retry a few
         // seconds later works. The editor says "Not saved yet"; a message comes only when the retry fails too
         _state.Store.SaveFailed += (_, error) => _saveError = error;
+        // Coming back to the app is when a change made elsewhere matters, and not every drive reports them
+        // (a network share, a watcher that lost track). A look costs little and redraws nothing when all is as it was
+        var lastLook = DateTime.MinValue;
+        Activated += (_, _) =>
+        {
+            if (DateTime.UtcNow - lastLook < TimeSpan.FromSeconds(3) || _state.Store.LoadError is not null) return;
+            lastLook = DateTime.UtcNow;
+            _ = _state.Store.ReloadIfFolderChangedAsync();
+        };
         _state.Store.DeleteFailed += (_, error) =>
             _ = Dialogs.ShowMessageAsync(IsVisible ? this : null, "Couldn't delete the note", error.Message);
         _state.Store.ProjectChangeFailed += (_, error) =>
