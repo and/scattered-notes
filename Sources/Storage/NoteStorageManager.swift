@@ -160,7 +160,9 @@ public final class NoteStorageManager: ObservableObject {
 
     /// Top-level folders of the notes folder that hold notes but aren't the app's own, as an Obsidian
     /// vault has. Each shows as a project of the same name and its notes stay where they are.
-    private var looseFolders: Set<String> = []
+    /// By name in lower case, with where the folder is: at the top of the notes folder, or inside a
+    /// vault's own Areas/ folder (see `loadAll`).
+    private var looseFolders: [String: URL] = [:]
 
     private func discoverLooseFolders() -> [ProjectArea] {
         let fileManager = FileManager.default
@@ -182,7 +184,7 @@ public final class NoteStorageManager: ObservableObject {
     }
 
     private func isLooseFolder(_ name: String) -> Bool {
-        looseFolders.contains(name.lowercased())
+        looseFolders[name.lowercased()] != nil
     }
     
     // MARK: - Loading & Discovery
@@ -235,7 +237,7 @@ public final class NoteStorageManager: ObservableObject {
         }
         let appProjects = discoveredProjects
         let loose = discoverLooseFolders()
-        looseFolders = Set(loose.map { $0.name.lowercased() })
+        looseFolders = Dictionary(loose.map { ($0.name.lowercased(), rootURL.appendingPathComponent($0.name, isDirectory: true)) }, uniquingKeysWith: { first, _ in first })
         // A loose folder named like a project in Projects/ shows once; its notes still load
         let taken = Set(appProjects.map { $0.name.lowercased() })
         discoveredProjects += loose.filter { !taken.contains($0.name.lowercased()) }
@@ -264,9 +266,21 @@ public final class NoteStorageManager: ObservableObject {
             loadedNotes.append(contentsOf: loadNotesInDirectory(pDir, defaultCategory: .project, targetName: folder.name))
         }
         
-        // Load notes still in area folders
+        // Notes in Areas/. One the app itself filed in an area says so in its frontmatter (`type: area`) and
+        // is moved out by `migrateAreasToTags`. Any other note there is the vault's own, as in Obsidian's
+        // Projects/Areas/Resources layout: it stays where it is, untouched, and shows as a project named
+        // after its folder.
         for dir in areaDirs {
-            loadedNotes.append(contentsOf: loadNotesInDirectory(dir, defaultCategory: .area, targetName: dir.lastPathComponent))
+            let name = dir.lastPathComponent
+            let found = loadNotesInDirectory(dir, defaultCategory: .project, targetName: name)
+            if found.contains(where: { $0.categoryType != .area }), looseFolders[name.lowercased()] == nil {
+                looseFolders[name.lowercased()] = dir
+                if !discoveredProjects.contains(where: { $0.name.lowercased() == name.lowercased() }) {
+                    discoveredProjects.append(ProjectArea(name: name, type: .project, customIcon: nil))
+                    self.projects = discoveredProjects.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                }
+            }
+            loadedNotes.append(contentsOf: found)
         }
         
         // Forget files that are gone, so the cache never outgrows the folder
@@ -796,8 +810,8 @@ public final class NoteStorageManager: ObservableObject {
     
     public func deleteProject(name: String) {
         let dir = projectsURL.appendingPathComponent(name, isDirectory: true)
-        if !FileManager.default.fileExists(atPath: dir.path), isLooseFolder(name) {
-            deleteLooseFolderNotes(rootURL.appendingPathComponent(name, isDirectory: true))
+        if !FileManager.default.fileExists(atPath: dir.path), let folder = looseFolders[name.lowercased()] {
+            deleteLooseFolderNotes(folder)
         } else {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -973,6 +987,12 @@ public final class NoteStorageManager: ObservableObject {
         // /var and /private/var are one folder, so compare where the folders really are
         let here = directory.resolvingSymlinksInPath().path
         if here == destination.resolvingSymlinksInPath().path { return true }
+        // A vault's own note in Areas/<name> stays there while it belongs to the project of that name
+        if note.categoryType == .project, let target = note.targetName,
+           directory.deletingLastPathComponent().resolvingSymlinksInPath().path == areasURL.resolvingSymlinksInPath().path,
+           directory.lastPathComponent.caseInsensitiveCompare(target) == .orderedSame {
+            return true
+        }
         guard note.categoryType == .inbox else { return false }
         return here == rootURL.resolvingSymlinksInPath().path
     }
@@ -985,8 +1005,8 @@ public final class NoteStorageManager: ObservableObject {
             let name = targetName?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let name = name, !name.isEmpty {
                 // A note moved into a loose folder's project goes into that folder, unless Projects/ has one too
-                if isLooseFolder(name), !FileManager.default.fileExists(atPath: projectsURL.appendingPathComponent(name).path) {
-                    return rootURL.appendingPathComponent(name, isDirectory: true)
+                if let folder = looseFolders[name.lowercased()], !FileManager.default.fileExists(atPath: projectsURL.appendingPathComponent(name).path) {
+                    return folder
                 }
                 return projectsURL.appendingPathComponent(name, isDirectory: true)
             }
