@@ -58,6 +58,8 @@ internal sealed class MainWindow : Window
         _state.SelectedNoteChanged += UpdateDetail;
         _state.Store.Changed += (_, _) => UpdateDetail();
         _state.Store.SaveFailed += (_, error) => ShowSaveFailure(error);
+        _state.Store.ProjectChangeFailed += (_, error) =>
+            _ = Dialogs.ShowMessageAsync(IsVisible ? this : null, "Couldn't change the project", error.Message);
 
         KeyDown += OnKeyDown;
 

@@ -25,7 +25,30 @@ internal static class Program
 
         using var instance = SingleInstance.TryStart(args);
         if (instance is null) return;
-        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+        try
+        {
+            BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
+        }
+        catch (Exception e)
+        {
+            // The error still ends the app, but leaves a record of what it was for a bug report
+            WriteCrashLog(e);
+            throw;
+        }
+    }
+
+    private static void WriteCrashLog(Exception error)
+    {
+        try
+        {
+            var path = Path.Combine(Path.GetDirectoryName(ScatteredNotes.Core.Storage.AppSettings.DefaultSettingsPath)!, "crash.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, $"{DateTimeOffset.Now:u}\n{error}\n");
+        }
+        catch (Exception)
+        {
+            // No log is better than a second error on the way out
+        }
     }
 
     // Also used by the visual designer

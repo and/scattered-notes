@@ -112,6 +112,9 @@ The Mac rules carry over, plus Windows behaviours:
 - **Changed elsewhere.** Before a note is saved, its file is checked against what the app last read or wrote.
   A newer version with nothing typed here is shown at once. With unsaved typing a bar offers **Reload** or
   **Keep Mine**, and leaving the note first keeps the typing as "<title> (conflicting copy)", as on the Mac.
+- **Folder not there.** A notes folder that cannot be read (a drive or share not connected, no permission)
+  gives a message, not a crash. The app keeps the notes it had on screen, reads the folder again every few
+  seconds, and Settings can point it at another folder. One unreadable note does not hide the others.
 - **Quit and shutdown.** Flush pending edits on window close, app exit, and Windows shutdown or sign-out.
 - **Sync conflicts.** Each note carries its own agenda markers, so a conflict is a conflict of one note file,
   not of a file shared by every note.
