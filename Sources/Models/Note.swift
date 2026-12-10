@@ -335,7 +335,9 @@ extension Note {
         return result
     }
     
-    public static func parse(from fileText: String, fileURL: URL? = nil) -> Note {
+    /// `idWhenMissing` is the id of a note whose file has no `id:` line, as a file made in another app.
+    /// Given the same one for the same file each time, the note stays the same note between reads.
+    public static func parse(from fileText: String, fileURL: URL? = nil, idWhenMissing: UUID? = nil) -> Note {
         // See `FileForm`: the mark and the two-character line breaks are taken off here and put back on saving
         var rawContent = fileText
         var fileForm = FileForm()
@@ -350,7 +352,7 @@ extension Note {
             }
             rawContent = rawContent.replacingOccurrences(of: "\r\n", with: "\n")
         }
-        var id = UUID()
+        var id = idWhenMissing ?? UUID()
         var title = ""
         var hasTitle = false
         var categoryType = CategoryType.inbox
