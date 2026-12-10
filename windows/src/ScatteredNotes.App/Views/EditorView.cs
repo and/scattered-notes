@@ -173,7 +173,11 @@ internal sealed class EditorView : UserControl
         {
             _text.Text = Checklist.ToggleLine(lineIndex, _text.Text ?? "");
             SaveNow();
-        });
+        })
+        {
+            // Pictures are kept at the top of the notes folder; Obsidian also puts them beside the note
+            PictureFile = path => Attachments.FilePath(path, _state.Store.RootPath, Path.GetDirectoryName(_note.FilePath)),
+        };
 
         _body = new Grid();
         _agendaList = new StackPanel { Spacing = 2, Margin = new Thickness(12) };

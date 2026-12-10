@@ -25,6 +25,12 @@ internal sealed class MarkdownView : UserControl
         .Build();
 
     private readonly Action<int> _onToggleLine;
+
+    /// <summary>
+    /// Finds the file of a picture link, e.g. <c>attachments/x.jpg</c>, or says null when there is none. Without
+    /// it, pictures show by name only.
+    /// </summary>
+    public Func<string, string?>? PictureFile { get; set; }
     private readonly StackPanel _panel = new() { Spacing = 10, Margin = new Thickness(24, 16) };
     private string? _rendered;
 
@@ -155,14 +161,14 @@ internal sealed class MarkdownView : UserControl
         return stack;
     }
 
-    private static SelectableTextBlock Inlines(ContainerInline? container, double size = 15, FontWeight weight = FontWeight.Normal)
+    private SelectableTextBlock Inlines(ContainerInline? container, double size = 15, FontWeight weight = FontWeight.Normal)
     {
         var block = new SelectableTextBlock { FontSize = size, FontWeight = weight, TextWrapping = TextWrapping.Wrap, LineHeight = size * 1.45 };
         if (container is not null) AddInlines(block.Inlines!, container, null);
         return block;
     }
 
-    private static void AddInlines(InlineCollection target, ContainerInline container, Func<Run, Run>? style)
+    private void AddInlines(InlineCollection target, ContainerInline container, Func<Run, Run>? style)
     {
         foreach (var inline in container)
         {
@@ -186,6 +192,9 @@ internal sealed class MarkdownView : UserControl
                             ? run => { run.FontWeight = FontWeight.Bold; return run; }
                             : run => { run.FontStyle = FontStyle.Italic; return run; };
                     AddInlines(target, emphasis, run => emphasised(style?.Invoke(run) ?? run));
+                    break;
+                case LinkInline { IsImage: true } picture:
+                    target.Add(new InlineUIContainer(PictureView(picture)));
                     break;
                 case LinkInline link:
                     var text = new TextBlock { TextDecorations = TextDecorations.Underline, Classes = { "WcagBlue" }, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) };
@@ -213,4 +222,96 @@ internal sealed class MarkdownView : UserControl
     }
 
     private static Run Styled(Run run, Func<Run, Run>? style) => style?.Invoke(run) ?? run;
+
+    /// <summary>
+    /// A picture link. A picture kept with the notes is drawn, scaled down to fit; a click opens the file. One
+    /// that cannot be drawn here (a PDF, a HEIC photo, a file that is missing) shows as a picture sign and its
+    /// name, not as a link that goes nowhere.
+    /// </summary>
+    private Control PictureView(LinkInline picture)
+    {
+        var url = picture.Url ?? "";
+        var alt = string.Concat(picture.Descendants<LiteralInline>().Select(l => l.Content.ToString()));
+        var isWeb = Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
+        var file = isWeb ? null : PictureFile?.Invoke(url);
+        var name = alt.Length > 0 ? alt : isWeb ? url : Path.GetFileName(Uri.UnescapeDataString(url));
+
+        Control view;
+        if (file is not null && Pictures.Load(file) is { } bitmap)
+        {
+            view = new Image
+            {
+                Source = bitmap,
+                MaxWidth = Math.Min(560, bitmap.PixelSize.Width),
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 4),
+            };
+            Avalonia.Automation.AutomationProperties.SetName(view, alt.Length > 0 ? $"Picture: {alt}" : "Picture");
+        }
+        else
+        {
+            var label = new TextBlock { Text = $"🖼 {name}", Classes = { file is not null || isWeb ? "WcagBlue" : "WcagSecondaryText" } };
+            if (file is null && !isWeb) ToolTip.SetTip(label, "This picture's file is not in the notes folder on this computer.");
+            view = label;
+        }
+        if (file is null && !isWeb) return view;
+
+        view.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+        if (view is Image) ToolTip.SetTip(view, "Open the picture");
+        view.PointerPressed += (_, _) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(file ?? uri!.ToString()) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                // Nothing on this system opens it
+            }
+        };
+        return view;
+    }
+
+    /// <summary>Pictures as drawn, kept so the preview does not read and scale every file again each time it is drawn.</summary>
+    private static class Pictures
+    {
+        private const int Kept = 24;
+        /// <summary>Wide enough for the preview on a high-resolution screen.</summary>
+        private const int Width = 1120;
+        private static readonly HashSet<string> Drawable = new(StringComparer.OrdinalIgnoreCase) { ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp" };
+        private static readonly Dictionary<string, (DateTime Modified, Avalonia.Media.Imaging.Bitmap? Bitmap)> Loaded = new(StringComparer.Ordinal);
+        private static readonly Queue<string> Order = new();
+
+        public static Avalonia.Media.Imaging.Bitmap? Load(string file)
+        {
+            if (!Drawable.Contains(Path.GetExtension(file))) return null;
+            try
+            {
+                var modified = File.GetLastWriteTimeUtc(file);
+                if (Loaded.TryGetValue(file, out var kept) && kept.Modified == modified) return kept.Bitmap;
+                Avalonia.Media.Imaging.Bitmap? bitmap;
+                try
+                {
+                    using var stream = File.OpenRead(file);
+                    bitmap = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, Width);
+                }
+                catch (Exception e) when (e is not (IOException or UnauthorizedAccessException or OutOfMemoryException))
+                {
+                    // Not a picture this app can draw, whatever its name says
+                    bitmap = null;
+                }
+                if (!Loaded.ContainsKey(file)) Order.Enqueue(file);
+                Loaded[file] = (modified, bitmap);
+                // The oldest are let go; one still on screen stays alive there
+                while (Order.Count > Kept) Loaded.Remove(Order.Dequeue());
+                return bitmap;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+    }
 }
