@@ -34,16 +34,12 @@ public partial class App : Application
             string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
             var settingsPath = Arg("--settings") ?? AppSettings.DefaultSettingsPath;
             var settings = new AppSettings(settingsPath, Arg("--notes-folder"));
-            var store = new NoteStore(settings);
+            // The window shows first and the notes are read after, off the UI thread (see LoadNotesAsync)
+            var store = new NoteStore(settings, loadNow: false);
             _unsavedDirectory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "Unsaved");
-            var recovered = store.RecoverUnsavedCopies(_unsavedDirectory);
             _state = new AppState(settings, store) { ShowMainWindow = ShowMain, Quit = Quit };
             _main = new MainWindow(_state);
-            if (recovered > 0)
-            {
-                Dispatcher.UIThread.Post(() => _ = Dialogs.ShowMessageAsync(_main, "Unsaved notes are back",
-                    $"{recovered} note{(recovered == 1 ? "" : "s")} could not be saved when Scattered Notes last quit. {(recovered == 1 ? "It is" : "They are")} in your notes now."));
-            }
+            _ = LoadNotesAsync(store, Arg("--open-note"));
 
             // A note that could not be written is tried again until it is on disk
             _unsavedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
@@ -51,12 +47,13 @@ public partial class App : Application
             {
                 // A notes folder that could not be read (a drive not connected yet, say) is read again first
                 if ((store.LoadError is not null || !store.IsWatching) && !store.RetryFolder()) return;
+                if (_unsavedCopiesWaiting) RecoverUnsavedCopies(store);
                 if (store.UnsavedCount > 0) store.RetryUnsaved();
+                _main.TellAboutUnsavedNotes();
             };
             _unsavedTimer.Start();
 
             store.Changed += (_, _) => ShowFolderError();
-            Dispatcher.UIThread.Post(ShowFolderError);
 
             // A file or folder error nothing else caught is shown, not left to end the app with unsaved text.
             // Other errors still end it, after the notes not yet on disk are kept for the next start
@@ -103,9 +100,6 @@ public partial class App : Application
             var command = SingleInstance.CommandFor(args);
             if (command != InstanceCommand.Show) OnCommand(command);
             else if (!args.Contains(StartAtLogin.BackgroundArgument)) ShowMain();
-            // Development aid for screenshots: open a note whose title contains the text
-            if (Arg("--open-note") is { } title && store.Notes.FirstOrDefault(n => n.DisplayTitle.Contains(title, StringComparison.OrdinalIgnoreCase)) is { } note)
-                _state.OpenNote(note);
         }
         base.OnFrameworkInitializationCompleted();
     }
@@ -211,6 +205,32 @@ public partial class App : Application
         _main?.FlushEditor();
         if (_state is null || _state.Store.RetryUnsaved() == 0) return true;
         return _state.Store.WriteUnsavedCopies(_unsavedDirectory);
+    }
+
+    /// <summary>Reads the notes folder for the first time, then puts back notes that could not be saved before the last quit.</summary>
+    /// <param name="openTitle">Development aid for screenshots: open a note whose title contains the text.</param>
+    private async Task LoadNotesAsync(NoteStore store, string? openTitle)
+    {
+        await store.LoadAllAsync();
+        RecoverUnsavedCopies(store);
+        if (openTitle is not null && store.Notes.FirstOrDefault(n => n.DisplayTitle.Contains(openTitle, StringComparison.OrdinalIgnoreCase)) is { } note)
+            _state?.OpenNote(note);
+    }
+
+    /// <summary>Notes that could not be saved before the last quit still wait beside the settings.</summary>
+    private bool _unsavedCopiesWaiting = true;
+
+    /// <summary>Puts those notes back. Only once the folder has been read: a copy is compared with the note it belongs to.</summary>
+    private void RecoverUnsavedCopies(NoteStore store)
+    {
+        if (store.LoadError is not null) return;
+        _unsavedCopiesWaiting = false;
+        var recovered = store.RecoverUnsavedCopies(_unsavedDirectory);
+        if (recovered > 0)
+        {
+            _ = Dialogs.ShowMessageAsync(_main is { IsVisible: true } ? _main : null, "Unsaved notes are back",
+                $"{recovered} note{(recovered == 1 ? "" : "s")} could not be saved when Scattered Notes last quit. {(recovered == 1 ? "It is" : "They are")} in your notes now.");
+        }
     }
 
     private bool _folderErrorShown;

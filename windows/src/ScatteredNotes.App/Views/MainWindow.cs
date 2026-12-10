@@ -57,7 +57,11 @@ internal sealed class MainWindow : Window
         _state.FocusRequested += OnFocusRequested;
         _state.SelectedNoteChanged += UpdateDetail;
         _state.Store.Changed += (_, _) => UpdateDetail();
-        _state.Store.SaveFailed += (_, error) => ShowSaveFailure(error);
+        // Most failed saves are a file held for a moment by a sync client or antivirus, and the retry a few
+        // seconds later works. The editor says "Not saved yet"; a message comes only when the retry fails too
+        _state.Store.SaveFailed += (_, error) => _saveError = error;
+        _state.Store.DeleteFailed += (_, error) =>
+            _ = Dialogs.ShowMessageAsync(IsVisible ? this : null, "Couldn't delete the note", error.Message);
         _state.Store.ProjectChangeFailed += (_, error) =>
             _ = Dialogs.ShowMessageAsync(IsVisible ? this : null, "Couldn't change the project", error.Message);
 
@@ -75,6 +79,25 @@ internal sealed class MainWindow : Window
     }
 
     private bool _saveFailureShown;
+    private Exception? _saveError;
+    private bool _saveFailureTold;
+
+    /// <summary>
+    /// Called after the notes whose save failed were tried again. Says once that notes still cannot be saved,
+    /// and again only after everything has been saved in between.
+    /// </summary>
+    public void TellAboutUnsavedNotes()
+    {
+        if (_state.Store.UnsavedCount == 0)
+        {
+            _saveFailureTold = false;
+            _saveError = null;
+            return;
+        }
+        if (_saveFailureTold || _saveError is null) return;
+        _saveFailureTold = true;
+        ShowSaveFailure(_saveError);
+    }
 
     /// <summary>
     /// Says a note could not be written. One message at a time, and on its own when this window is hidden in the

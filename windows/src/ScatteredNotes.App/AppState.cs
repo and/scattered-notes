@@ -82,7 +82,8 @@ public sealed class AppState
         Settings = settings;
         Store = store;
         // Changes made by other apps (or the Mac app over sync) arrive on a watcher thread
-        Store.FilesChangedExternally += (_, _) => Dispatcher.UIThread.Post(Store.LoadAll);
+        // and the folder is read off the UI thread, so a large folder or a slow drive never freezes the window
+        Store.FilesChangedExternally += (_, _) => Dispatcher.UIThread.Post(() => _ = Store.LoadAllAsync());
     }
 
     public SidebarSelection Selection
