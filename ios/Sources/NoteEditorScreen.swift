@@ -16,6 +16,13 @@ struct NoteEditorScreen: View {
     /// nothing was typed since, so nothing is saved and a newer version from another device shows
     @State private var syncedTitle = ""
     @State private var syncedContent = ""
+    /// The note as it was stored when the fields were last loaded from it or saved to it. When the stored
+    /// note differs from this, it was changed on another device or in another app.
+    @State private var storedTitle = ""
+    @State private var storedContent = ""
+    /// A version saved elsewhere came in while something typed here was not saved yet. Nothing is saved
+    /// until the person picks one, so neither is overwritten unseen.
+    @State private var newerVersionWaiting = false
     /// The note made from what was typed, when this screen started without one
     @State private var createdID: Note.ID?
     @State private var confirmingDelete = false
@@ -40,9 +47,7 @@ struct NoteEditorScreen: View {
                         if let note {
                             Menu {
                                 Button {
-                                    var pinned = note
-                                    pinned.isPinned.toggle()
-                                    storage.save(note: pinned)
+                                    storage.togglePin(note: note)
                                 } label: {
                                     Label(note.isPinned ? "Unpin" : "Pin", systemImage: note.isPinned ? "pin.slash" : "pin")
                                 }
@@ -70,9 +75,20 @@ struct NoteEditorScreen: View {
                 .onChange(of: [note?.title, note?.content]) { _, _ in
                     // A version saved on another device shows unless something was typed here
                     // Date markers the app wrote into the text being typed are not worth moving the cursor for
-                    if let note, !isEdited, note.title != title || !AgendaExtractor.sameIgnoringMarkers(note.content, content) {
-                        load(note)
+                    guard let note else { return }
+                    if !isEdited {
+                        if note.title != title || !AgendaExtractor.sameIgnoringMarkers(note.content, content) {
+                            load(note)
+                        } else {
+                            storedTitle = note.title
+                            storedContent = note.content
+                        }
+                    } else if note.title != storedTitle || note.content != storedContent {
+                        newerVersionWaiting = true
                     }
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if newerVersionWaiting { newerVersionBar }
                 }
                 .task(id: [title, content]) {
                     try? await Task.sleep(for: .milliseconds(800))
@@ -117,6 +133,50 @@ struct NoteEditorScreen: View {
         content = note.content
         syncedTitle = note.title
         syncedContent = note.content
+        storedTitle = note.title
+        storedContent = note.content
+    }
+
+    private var newerVersionBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("This note changed on another device while you were typing.", systemImage: "arrow.triangle.2.circlepath")
+                .font(.footnote)
+            HStack {
+                Button("Show Newer") {
+                    newerVersionWaiting = false
+                    if let note { load(note) }
+                }
+                .accessibilityHint("What you typed here is dropped")
+                Spacer()
+                Button("Keep Mine") {
+                    newerVersionWaiting = false
+                    // Take the newer version as the base, so the save replaces it with the typing here
+                    if let note {
+                        storedTitle = note.title
+                        storedContent = note.content
+                    }
+                    save(leaving: false)
+                }
+                .accessibilityHint("Saves what you typed here over the newer version")
+            }
+            .font(.footnote.weight(.semibold))
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.15))
+        .accessibilityIdentifier("newerVersionBar")
+    }
+
+    /// Leaving a note whose newer version is still waiting: the newer version stays in the note, and what
+    /// was typed here is saved beside it as a copy in the same place, so nothing is lost
+    private func keepTypingAsCopy(of note: Note) {
+        newerVersionWaiting = false
+        let base = title.isEmpty ? Note(title: "", content: content, createdAt: Date(), updatedAt: Date()).displayTitle : title
+        storage.createNote(title: base + " (conflicting copy)", content: content,
+                           category: note.categoryType, targetName: note.targetName, tags: Note.tags(in: content))
+        syncedTitle = title
+        syncedContent = content
     }
 
     /// Saves what was typed. Nothing is written when nothing was typed, so leaving a note never
@@ -143,11 +203,26 @@ struct NoteEditorScreen: View {
             return
         }
         guard isEdited else { return }
+        // Read a version saved elsewhere that has not been brought in yet, so it is not saved over
+        if !newerVersionWaiting { storage.reloadIfChanged(noteID: updated.id) }
+        guard let current = note else { return }
+        if newerVersionWaiting || current.title != storedTitle || current.content != storedContent {
+            if leaving { keepTypingAsCopy(of: current) } else { newerVersionWaiting = true }
+            return
+        }
+        updated = current
         updated.title = title
         updated.content = content
         updated.tags = Note.tags(in: content)
-        storage.save(note: updated)
+        if storage.save(note: updated) == .changedElsewhere {
+            if leaving, let newer = note { keepTypingAsCopy(of: newer) } else { newerVersionWaiting = true }
+            return
+        }
         syncedTitle = title
         syncedContent = content
+        if let saved = note {
+            storedTitle = saved.title
+            storedContent = saved.content
+        }
     }
 }
