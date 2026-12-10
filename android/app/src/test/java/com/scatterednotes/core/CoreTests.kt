@@ -337,4 +337,21 @@ class SearchAndFileNameTests {
         assertEquals(5 to 4, NoteSearch.find("Café déjà vu", "deja", startIndex = 4))
         assertNull(NoteSearch.find("abc", ""))
     }
+
+    @Test
+    fun aNoteWithoutATitleOfItsOwnIsNamedByItsFile() {
+        // Same as Note.parse in the Mac app
+        assertEquals("Meeting notes", NoteFormat.parse("# Agenda\nbudget", "Inbox/Meeting notes.md").title)
+        assertEquals("Meeting notes", NoteFormat.parse("---\ntags: [work]\n---\n\n# Agenda", "Projects/Work/Meeting notes.md").title)
+        assertEquals("v1.2 plan", NoteFormat.parse("text", "Inbox/v1.2 plan.md").title)
+        assertEquals("a title of its own wins", "Budget", NoteFormat.parse("---\ntitle: \"Budget\"\n---\n\ntext", "Inbox/Meeting notes.md").title)
+        // An empty title was written by the app for a note named by its first line
+        assertEquals("Agenda", NoteFormat.parse("---\ntitle: \"\"\n---\n\n# Agenda", "Inbox/2026-10-26_Agenda.md").title)
+        assertEquals("Meeting notes", NoteFormat.parse("---\ntitle:\n---\n\n# Agenda", "Inbox/Meeting notes.md").title)
+        assertEquals("without a file, the first line", "Agenda", NoteFormat.parse("# Agenda\nbudget").title)
+
+        // Saved from Android, the Mac still sees the file's name as the title
+        val saved = NoteFormat.serialize(NoteFormat.parse("# Agenda\nbudget", "Inbox/Meeting notes.md"))
+        assertTrue(saved, saved.contains("title: \"Meeting notes\""))
+    }
 }
