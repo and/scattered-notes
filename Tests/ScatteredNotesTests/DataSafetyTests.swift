@@ -185,6 +185,37 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertTrue(reloaded.notes.allSatisfy { $0.categoryType == .inbox })
     }
 
+    /// An Obsidian vault laid out as Projects/Areas/Resources has an Areas/ folder of its own
+    @MainActor
+    func testAVaultsOwnAreasFolderIsLeftAsItIs() throws {
+        let root = makeRoot()
+        let fm = FileManager.default
+        let health = root.appendingPathComponent("Areas/Health", isDirectory: true)
+        try fm.createDirectory(at: health, withIntermediateDirectories: true)
+        let file = health.appendingPathComponent("Sleep.md")
+        let text = "---\ntags:\n  - health\n---\nGo to bed earlier\n"
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        // One note an older version of the app filed in the same area
+        let old = Note(title: "Old", content: "from the app", categoryType: .area, targetName: "Health")
+        try old.serializeToMarkdown().write(to: health.appendingPathComponent("old.md"), atomically: true, encoding: .utf8)
+
+        let manager = makeManager(root: root)
+
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), text, "the vault's note is not rewritten")
+        let sleep = try XCTUnwrap(manager.notes.first { $0.filePath?.lastPathComponent == "Sleep.md" })
+        XCTAssertEqual(sleep.categoryType, .project)
+        XCTAssertEqual(sleep.targetName, "Health")
+        XCTAssertTrue(manager.projects.contains { $0.name == "Health" })
+        XCTAssertEqual(manager.notes.first { $0.id == old.id }?.categoryType, .inbox, "the app's own area note still moves to the Inbox")
+
+        var edited = sleep
+        edited.content = "Go to bed earlier\nNo screens"
+        XCTAssertEqual(manager.save(note: edited), .saved)
+        XCTAssertTrue(fm.fileExists(atPath: file.path), "an edit keeps the note in the vault's folder")
+        XCTAssertEqual(manager.notes.first { $0.id == sleep.id }?.filePath?.resolvingSymlinksInPath().path, file.resolvingSymlinksInPath().path)
+        XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent("Projects/Health").path))
+    }
+
     @MainActor
     func testMovingNotesBetweenFoldersNeverLosesOrDuplicatesThem() throws {
         let root = makeRoot()
