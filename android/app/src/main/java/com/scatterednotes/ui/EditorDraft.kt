@@ -63,6 +63,13 @@ data class EditorDraft(
         )
     }
 
+    /**
+     * The draft after the file turned out to be changed elsewhere: the fields show that newer [note]. What
+     * was in them is kept by the caller as a note of its own.
+     */
+    fun replaced(note: Note, revision: Long): EditorDraft =
+        EditorDraft(note.title, note.content, note.title, note.content, minRevision = revision)
+
     /** The draft after the sent text could not be written: the fields keep it and still count as not saved */
     fun failed(): EditorDraft = copy(sentTitle = null, sentContent = null, saveFailed = true)
 

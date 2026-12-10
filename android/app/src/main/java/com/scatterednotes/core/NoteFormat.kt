@@ -106,9 +106,13 @@ object NoteFormat {
         return result.toString()
     }
 
-    /** Parses a note file. Dates missing from the frontmatter fall back to [fileModified], then to now. */
-    fun parse(raw: String, filePath: String? = null, fileModified: Instant? = null): Note {
-        var id = UUID.randomUUID()
+    /**
+     * Parses a note file. Dates missing from the frontmatter fall back to [fileModified], then to now.
+     * A file with no ID of its own, such as an Obsidian note, gets [knownId] when the file was read before,
+     * so it stays the same note when another app changes it.
+     */
+    fun parse(raw: String, filePath: String? = null, fileModified: Instant? = null, knownId: UUID? = null): Note {
+        var id = knownId ?: UUID.randomUUID()
         var title = ""
         var category = CategoryType.INBOX
         var target: String? = null

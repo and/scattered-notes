@@ -113,4 +113,90 @@ class NoteStoreTests {
             root.deleteRecursively()
         }
     }
+
+    /** Writes [text] to the file as another app would, making sure its time differs from the store's own write */
+    private fun writeElsewhere(file: File, text: String) {
+        val before = file.lastModified()
+        file.writeText(text)
+        file.setLastModified(before + 5000)
+    }
+
+    @Test
+    fun aFileChangedElsewhereIsReadBeforeItIsWrittenTo() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val store = NoteStore(LocalFolder(root))
+            store.loadAll()
+            val note = store.createNote("Errands", "- [ ] buy tomatoes")
+            val file = File(root, store.notes.single().filePath!!)
+            assertEquals("the store's own write is not a change from elsewhere", null, store.newerOnDisk(note.id))
+
+            val theirs = store.notes.single().copy(content = "- [ ] buy bread\n- [ ] buy tomatoes")
+            writeElsewhere(file, NoteFormat.serialize(theirs))
+            val newer = store.newerOnDisk(note.id)
+            assertEquals(theirs.content, newer?.content)
+            assertEquals(theirs.content, store.notes.single().content)
+            assertEquals("once read, it is known", null, store.newerOnDisk(note.id))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aTickIsNotAppliedToTextItWasNotMadeFor() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val store = NoteStore(LocalFolder(root))
+            store.loadAll()
+            val note = store.createNote("Errands", "- [ ] buy tomatoes")
+            val file = File(root, store.notes.single().filePath!!)
+            val theirs = store.notes.single().copy(content = "- [ ] buy bread\n- [ ] buy tomatoes")
+            writeElsewhere(file, NoteFormat.serialize(theirs))
+
+            assertFalse(store.toggleChecklistItem(note.id, 0))
+            assertEquals(theirs.content, store.notes.single().content)
+            assertTrue(file.readText().contains("- [ ] buy bread"))
+            assertTrue(store.toggleChecklistItem(note.id, 1))
+            assertTrue(file.readText().contains("- [ ] buy bread"))
+            assertTrue(file.readText().contains("- [x] buy tomatoes"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aFileWhoseTimeOnlyMovedIsNotAChange() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val store = NoteStore(LocalFolder(root))
+            store.loadAll()
+            val note = store.createNote("Errands", "buy tomatoes")
+            val file = File(root, store.notes.single().filePath!!)
+            file.setLastModified(file.lastModified() + 5000)
+            assertEquals(null, store.newerOnDisk(note.id))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aNoteWithoutAnIdStaysTheSameNoteWhenChangedElsewhere() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val file = File(File(root, "Inbox").apply { mkdirs() }, "Plain.md")
+            file.writeText("just text")
+            val store = NoteStore(LocalFolder(root))
+            store.loadAll()
+            val id = store.notes.single().id
+
+            writeElsewhere(file, "just text, and more")
+            assertEquals(id, store.newerOnDisk(id)?.id)
+            writeElsewhere(file, "just text, and more again")
+            store.loadAll()
+            assertEquals(id, store.notes.single().id)
+            assertEquals("just text, and more again", store.notes.single().content)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
