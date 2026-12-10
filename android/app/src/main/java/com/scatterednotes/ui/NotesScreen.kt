@@ -25,6 +25,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +41,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.scatterednotes.core.Note
 import com.scatterednotes.core.NoteSearch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -48,8 +53,24 @@ import java.util.UUID
 @Composable
 fun NotesScreen(model: AppViewModel, state: NotesState, onOpenNote: (UUID) -> Unit, onNewNote: () -> Unit, modifier: Modifier = Modifier) {
     var query by rememberSaveable { mutableStateOf("") }
-    val results = if (query.isBlank()) state.notes.map { it to null } else NoteSearch.search(query, state.notes).map { it.note to it.snippet }
-    val terms = NoteSearch.terms(query).map { it.removePrefix("#") }.filter { it.isNotEmpty() }
+    // Searching reads every note, so it runs off the main thread, a moment after typing stops, and keeps
+    // each note's text ready for the next search. Until it is done the last results stay on screen
+    val index = remember { NoteSearch.Index() }
+    var found by remember { mutableStateOf<Found?>(null) }
+    LaunchedEffect(query, state.notes) {
+        if (query.isBlank()) {
+            found = null
+            return@LaunchedEffect
+        }
+        if (found != null) delay(150)
+        val notes = state.notes
+        found = Found(query, withContext(Dispatchers.Default) { index.search(query, notes).map { it.note to it.snippet } })
+    }
+    val results = if (query.isBlank()) state.notes.map { it to null } else found?.results ?: emptyList()
+    val searched = query.isBlank() || found?.query == query
+    val terms = remember(found?.query, query) {
+        NoteSearch.terms(if (query.isBlank()) "" else found?.query ?: query).map { it.removePrefix("#") }.filter { it.isNotEmpty() }
+    }
 
     Box(modifier.fillMaxSize()) {
         PullToRefreshBox(isRefreshing = false, onRefresh = model::reload) {
@@ -67,7 +88,7 @@ fun NotesScreen(model: AppViewModel, state: NotesState, onOpenNote: (UUID) -> Un
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (state.loaded && results.isEmpty()) {
+                if (state.loaded && searched && results.isEmpty()) {
                     item {
                         Text(
                             if (query.isBlank()) "No notes yet. Tap + to write one." else "No notes match.",
@@ -89,6 +110,9 @@ fun NotesScreen(model: AppViewModel, state: NotesState, onOpenNote: (UUID) -> Un
         }
     }
 }
+
+/** The notes found for [query], each with a stretch of its text around the match */
+private class Found(val query: String, val results: List<Pair<Note, String?>>)
 
 @Composable
 private fun NoteRow(note: Note, snippet: String?, terms: List<String>, onClick: () -> Unit) {
