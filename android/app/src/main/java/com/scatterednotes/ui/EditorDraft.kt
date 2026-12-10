@@ -1,7 +1,6 @@
 package com.scatterednotes.ui
 
 import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.listSaver
 import com.scatterednotes.core.Note
 
 /**
@@ -78,10 +77,45 @@ data class EditorDraft(
         fun start(isNew: Boolean): EditorDraft =
             if (isNew) EditorDraft("", "", "", "") else EditorDraft(null, null, null, null)
 
-        /** A save under way is not kept: after a restart nobody would hear how it ended, so the text is sent again */
-        val Saver: Saver<EditorDraft, Any> = listSaver(
-            save = { listOf(it.title, it.content, it.syncedTitle, it.syncedContent) },
-            restore = { EditorDraft(it[0], it[1], it[2], it[3]) },
+        /**
+         * The most characters of a draft Android is asked to keep while the app is in the background. What
+         * Android keeps for all screens together must stay well under a megabyte, at two bytes a character,
+         * or the app is stopped with an error when it leaves the screen. A longer note is not kept: it was
+         * saved to its file when the app left the screen, and is read from there when the app comes back.
+         */
+        const val MOST_KEPT_CHARACTERS = 100_000
+
+        /**
+         * What Android keeps of a draft while the app is in the background: the fields, and the text known
+         * to be in the file only where it differs from them, so a long note is not kept twice. A save under
+         * way is not kept: after a restart nobody would hear how it ended, so the text is sent again.
+         */
+        val Saver: Saver<EditorDraft, Any> = Saver(
+            save = { draft ->
+                val syncedTitle = draft.syncedTitle.takeIf { it != draft.title }
+                val syncedContent = draft.syncedContent.takeIf { it != draft.content }
+                val size = listOf(draft.title, draft.content, syncedTitle, syncedContent).sumOf { it?.length ?: 0 }
+                if (size > MOST_KEPT_CHARACTERS) {
+                    // Nothing of it is kept; it comes back as a draft still to be read from its file
+                    arrayListOf<Any?>()
+                } else {
+                    arrayListOf(
+                        draft.title, draft.content,
+                        draft.syncedTitle == draft.title, syncedTitle, draft.syncedContent == draft.content, syncedContent,
+                    )
+                }
+            },
+            restore = { kept ->
+                val list = kept as List<*>
+                if (list.isEmpty()) return@Saver start(isNew = false)
+                val title = list[0] as String?
+                val content = list[1] as String?
+                EditorDraft(
+                    title, content,
+                    syncedTitle = if (list[2] == true) title else list[3] as String?,
+                    syncedContent = if (list[4] == true) content else list[5] as String?,
+                )
+            },
         )
     }
 }

@@ -1,5 +1,6 @@
 package com.scatterednotes.ui
 
+import androidx.compose.runtime.saveable.SaverScope
 import com.scatterednotes.core.Note
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,5 +90,35 @@ class EditorDraftTests {
         assertFalse(draft.isEdited)
         assertFalse(draft.isSaving)
         assertEquals("an older state does not bring the old text back", elsewhere.content, draft.following(stored, revision = 2).content)
+    }
+
+    private fun kept(draft: EditorDraft): Any? = with(EditorDraft.Saver) { SaverScope { true }.save(draft) }
+
+    private fun throughTheBackground(draft: EditorDraft): EditorDraft? = kept(draft)?.let { EditorDraft.Saver.restore(it) }
+
+    @Test
+    fun aDraftComesBackFromTheBackgroundAsItWas() {
+        val unedited = opened()
+        assertEquals(unedited, throughTheBackground(unedited))
+        val edited = opened().typed(title = "Errands today", content = "buy milk and eggs")
+        assertEquals(edited, throughTheBackground(edited))
+        assertTrue(throughTheBackground(edited)!!.isEdited)
+        assertEquals(EditorDraft.start(isNew = false), throughTheBackground(EditorDraft.start(isNew = false)))
+        // A save under way is sent again after a restart
+        val sending = edited.sending()
+        assertEquals(edited, throughTheBackground(sending))
+    }
+
+    @Test
+    fun aLongNoteIsKeptOnceAndAVeryLongOneNotAtAll() {
+        val long = "x".repeat(EditorDraft.MOST_KEPT_CHARACTERS - 10)
+        val draft = EditorDraft.start(isNew = false).following(Note(title = "Log", content = long), revision = 1)
+        val list = kept(draft) as List<*>
+        assertEquals("the text is there once, not also as the text in the file", 1, list.count { it == long })
+        assertEquals(draft, throughTheBackground(draft))
+
+        val veryLong = EditorDraft.start(isNew = false).following(Note(title = "Log", content = long + long), revision = 1)
+        assertEquals("none of its text is kept", emptyList<Any?>(), kept(veryLong))
+        assertEquals("it is read from its file again", EditorDraft.start(isNew = false), throughTheBackground(veryLong))
     }
 }
