@@ -46,6 +46,16 @@ public sealed class AppVersion : IComparable<AppVersion>, IEquatable<AppVersion>
     public static bool operator <(AppVersion a, AppVersion b) => a.CompareTo(b) < 0;
 }
 
+/// <summary>What a download is for: each system and processor has its own file in a release.</summary>
+public enum UpdateTarget
+{
+    Windows,
+    /// <summary>Linux on an Intel or AMD processor.</summary>
+    LinuxX64,
+    /// <summary>Linux on an ARM processor.</summary>
+    LinuxArm64,
+}
+
 /// <summary>A published GitHub release, as returned by the releases API.</summary>
 public sealed class Release
 {
@@ -108,14 +118,36 @@ public sealed class Release
     /// <summary>The Windows download, named <c>ScatteredNotes-&lt;version&gt;-windows.exe</c>.</summary>
     public Asset? WindowsAsset => Assets.FirstOrDefault(a => a.Name.EndsWith("-windows.exe", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The Linux download for a processor, as <c>scripts/package-linux.sh</c> names them: the package
+    /// <c>scattered-notes_&lt;version&gt;_amd64.deb</c> for an app installed from one, otherwise
+    /// <c>ScatteredNotes-&lt;version&gt;-linux-x64.tar.gz</c>.
+    /// </summary>
+    public Asset? LinuxAsset(UpdateTarget target, bool package)
+    {
+        var (cpu, architecture) = target == UpdateTarget.LinuxArm64 ? ("arm64", "arm64") : ("x64", "amd64");
+        var ending = package ? $"_{architecture}.deb" : $"-linux-{cpu}.tar.gz";
+        return target == UpdateTarget.Windows ? null : Assets.FirstOrDefault(a => a.Name.EndsWith(ending, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The download for a system: the one the app there would install or point to.</summary>
+    public Asset? AssetFor(UpdateTarget target, bool package = false) =>
+        target == UpdateTarget.Windows ? WindowsAsset : LinuxAsset(target, package) ?? LinuxAsset(target, !package);
+
     /// <summary>The release notes without the download table, which only matters on the website.</summary>
     public string Notes => string.Join("\n", (Body ?? "").ReplaceLineEndings("\n").Split('\n')
         .Where(l => !l.TrimStart().StartsWith('|'))).Trim();
 
     /// <summary>Whether to offer this release to an app running <paramref name="installed"/>, unless the user skipped it.</summary>
-    public bool IsUpdate(AppVersion installed, string? skipped)
+    public bool IsUpdate(AppVersion installed, string? skipped) => IsUpdate(installed, skipped, UpdateTarget.Windows);
+
+    /// <summary>
+    /// The same for an app on <paramref name="target"/>: a release without a download for that system is not
+    /// offered there. A release for the Mac only is nothing a Linux or Windows user can install.
+    /// </summary>
+    public bool IsUpdate(AppVersion installed, string? skipped, UpdateTarget target)
     {
-        if (Draft || Prerelease || Version is not { } version || !(version > installed) || WindowsAsset is null) return false;
+        if (Draft || Prerelease || Version is not { } version || !(version > installed) || AssetFor(target) is null) return false;
         return AppVersion.Parse(skipped) is not { } skip || !skip.Equals(version);
     }
 }

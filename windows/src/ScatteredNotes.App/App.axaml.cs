@@ -150,12 +150,12 @@ public partial class App : Application
         try
         {
             var release = await _updater.CheckAsync(userInitiated);
-            if (release is not null || userInitiated) UpdateWindow.Show(_state, _updater, release, null, Quit);
+            if (release is not null || userInitiated) UpdateWindow.Show(_state, _updater, release, null, Quit, asked: userInitiated);
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {
             if (userInitiated)
-                UpdateWindow.Show(_state, _updater, null, "GitHub couldn't be reached. Check your internet connection and try again.", Quit);
+                UpdateWindow.Show(_state, _updater, null, "GitHub couldn't be reached. Check your internet connection and try again.", Quit, asked: true);
         }
     }
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using System.Runtime.InteropServices;
 using ScatteredNotes.Core.Storage;
 using ScatteredNotes.Core.Updates;
 
@@ -38,6 +39,27 @@ internal sealed class Updater
         OperatingSystem.IsWindows() && Environment.ProcessPath is { } exe &&
         exe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && IsWritable(Path.GetDirectoryName(exe)!);
 
+    /// <summary>
+    /// Which download is for this copy, or null on a system no release has one for (Linux on another processor).
+    /// A development build on a Mac counts as Windows, as before.
+    /// </summary>
+    public static UpdateTarget? Target =>
+        !OperatingSystem.IsLinux() ? UpdateTarget.Windows :
+        RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => UpdateTarget.LinuxX64,
+            Architecture.Arm64 => UpdateTarget.LinuxArm64,
+            _ => null,
+        };
+
+    /// <summary>Whether this copy came from the .deb package, which installs to /opt; otherwise from the tar.gz.</summary>
+    public static bool InstalledFromPackage =>
+        OperatingSystem.IsLinux() && (Environment.ProcessPath ?? "").StartsWith("/opt/", StringComparison.Ordinal);
+
+    /// <summary>The file of <paramref name="release"/> for this copy.</summary>
+    public static Release.Asset? AssetFor(Release release) =>
+        Target is { } target ? release.AssetFor(target, InstalledFromPackage) : null;
+
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -59,7 +81,7 @@ internal sealed class Updater
         _settings.LastUpdateCheck = DateTimeOffset.UtcNow;
         var release = Release.FromJson(json);
         var skipped = userInitiated ? null : _settings.SkippedVersion;
-        return release is not null && release.IsUpdate(CurrentVersion, skipped) ? release : null;
+        return release is not null && Target is { } target && release.IsUpdate(CurrentVersion, skipped, target) ? release : null;
     }
 
     public void Skip(Release release) => _settings.SkippedVersion = release.TagName;
@@ -72,7 +94,10 @@ internal sealed class Updater
     {
         if (!CanInstallInPlace || release.WindowsAsset is not { } asset)
         {
-            OpenInBrowser(release.HtmlUrl.Length > 0 ? release.HtmlUrl : ReleasesPage);
+            // On Linux the browser downloads the file for this computer; the person installs it
+            // (see UpdateWindow for the words). Elsewhere the release's page is all there is to show
+            var file = OperatingSystem.IsLinux() ? AssetFor(release)?.DownloadUrl : null;
+            OpenInBrowser(file is { Length: > 0 } ? file : release.HtmlUrl.Length > 0 ? release.HtmlUrl : ReleasesPage);
             return false;
         }
         var exe = Environment.ProcessPath!;
