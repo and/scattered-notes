@@ -41,7 +41,10 @@ struct DashboardScreen: View {
                 // Items of notes that are not on this iPhone yet are missing from the lists below
                 if storage.notesWaitingForICloud > 0 {
                     let count = storage.notesWaitingForICloud
-                    Label("Getting \(count) note\(count == 1 ? "" : "s") from iCloud…", systemImage: "icloud.and.arrow.down")
+                    Label(storage.iCloudIsNotAnswering
+                          ? "\(count) note\(count == 1 ? " is" : "s are") still in iCloud. They come when this iPhone is online."
+                          : "Getting \(count) note\(count == 1 ? "" : "s") from iCloud…",
+                          systemImage: storage.iCloudIsNotAnswering ? "icloud.slash" : "icloud.and.arrow.down")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .listRowBackground(Color.clear)

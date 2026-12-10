@@ -219,4 +219,17 @@ final class WatcherAndCacheTests: XCTestCase {
         XCTAssertEqual(later.projects, atOnce.projects)
         XCTAssertEqual(later.loadStats.loadCount, 1)
     }
+
+    func testLookingForNotesFromICloudSlowsDownWhenNoneArrive() {
+        // Walk the wait as the app does and note when it looks
+        var quiet = 0
+        var looks: [Int] = []
+        while quiet < 60 {
+            quiet += NoteStorageManager.iCloudPause(afterQuietSeconds: quiet)
+            looks.append(quiet)
+        }
+        XCTAssertEqual(Array(looks.prefix(6)), [1, 2, 3, 4, 6, 8], "every second at first, so notes that come show at once")
+        XCTAssertEqual(looks.filter { $0 > NoteStorageManager.iCloudQuietLimit }, [35, 50, 65], "four looks a minute when iCloud does not answer")
+        XCTAssertEqual(NoteStorageManager.iCloudPause(afterQuietSeconds: 0), 1, "a note that arrives starts the wait over")
+    }
 }
