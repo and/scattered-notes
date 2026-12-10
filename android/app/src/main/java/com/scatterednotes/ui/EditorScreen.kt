@@ -44,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import java.util.UUID
 
@@ -64,6 +67,9 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
     // Set when the note is deleted here, so nothing typed is written back
     var discarded by androidx.compose.runtime.remember { mutableStateOf(false) }
     val focus = androidx.compose.runtime.remember { FocusRequester() }
+
+    // A new note too long to be kept through the background, and not in the list of notes: start it again
+    if (isNew && note == null && !draft.isLoaded) draft = EditorDraft.start(isNew = true)
 
     // Fill the fields when the note is first available, and again when a version saved on another
     // device arrives while nothing was typed here
@@ -107,6 +113,15 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
     // Also runs when Android rebuilds the screen (the phone is turned, the window resized, the theme
     // changed), so it only saves. Nothing is ever deleted here
     DisposableEffect(noteId) { onDispose { latestSave(true) } }
+
+    // Leaving the app (Home, another app, the screen turning off) saves at once: Android may stop an app in
+    // the background at any moment, without a word, and typing from the last moment must not go with it
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) latestSave(true) }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     // A note emptied here is removed rather than kept as a blank file, but only when the person leaves it
     val close = {
