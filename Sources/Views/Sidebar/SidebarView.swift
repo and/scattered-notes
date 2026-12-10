@@ -253,15 +253,28 @@ public struct SidebarView: View {
             if storageManager.notesWaitingForICloud > 0 {
                 let count = storageManager.notesWaitingForICloud
                 HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text(count == 1 ? "Getting 1 note from iCloud…" : "Getting \(count) notes from iCloud…")
-                        .font(.caption)
-                        .foregroundColor(.wcagSecondaryText)
-                        .lineLimit(1)
+                    if storageManager.iCloudIsNotAnswering {
+                        // Nothing has arrived for a while: no spinner, which would say it is on its way
+                        Image(systemName: "icloud.slash")
+                            .font(.caption)
+                            .foregroundColor(.wcagSecondaryText)
+                        Text(count == 1 ? "1 note is still in iCloud" : "\(count) notes are still in iCloud")
+                            .font(.caption)
+                            .foregroundColor(.wcagSecondaryText)
+                            .lineLimit(1)
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(count == 1 ? "Getting 1 note from iCloud…" : "Getting \(count) notes from iCloud…")
+                            .font(.caption)
+                            .foregroundColor(.wcagSecondaryText)
+                            .lineLimit(1)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 8)
-                .help("These notes are kept only in iCloud. Each one appears when it has downloaded.")
+                .help(storageManager.iCloudIsNotAnswering
+                      ? "These notes are kept only in iCloud, and iCloud is not sending them now. They appear when this Mac is online and iCloud Drive is working."
+                      : "These notes are kept only in iCloud. Each one appears when it has downloaded.")
             }
             HStack {
                 SettingsLink {

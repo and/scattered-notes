@@ -50,6 +50,9 @@ public final class NoteStorageManager: ObservableObject {
     /// each and one at a time, so `loadAll()` asks iCloud for all of them at once instead and shows
     /// each note when it has arrived.
     @Published public private(set) var notesWaitingForICloud = 0
+    /// True when notes have been asked for from iCloud and none has arrived for a while, as when the
+    /// device is offline. The notes are then not "on their way".
+    @Published public private(set) var iCloudIsNotAnswering = false
     /// The files the last `loadAll()` left unread because they are only in iCloud
     private var filesOnlyInICloud: [URL] = []
     private var iCloudWait: Task<Void, Never>?
@@ -472,18 +475,37 @@ public final class NoteStorageManager: ObservableObject {
     private func waitForICloudDownloads() {
         guard iCloudWait == nil, !filesOnlyInICloud.isEmpty else { return }
         iCloudWait = Task { [weak self] in
+            // Seconds since a note last arrived
+            var quiet = 0
             while true {
-                try? await Task.sleep(for: .seconds(1))
+                let pause = Self.iCloudPause(afterQuietSeconds: quiet)
+                try? await Task.sleep(for: .seconds(pause))
                 guard let self, !Task.isCancelled else { return }
                 if self.filesOnlyInICloud.isEmpty {
                     self.iCloudWait = nil
+                    if self.iCloudIsNotAnswering { self.iCloudIsNotAnswering = false }
                     return
                 }
                 if self.filesOnlyInICloud.contains(where: { !Self.isOnlyInICloud($0) }) {
+                    quiet = 0
+                    if self.iCloudIsNotAnswering { self.iCloudIsNotAnswering = false }
                     self.reloadFromDisk()
+                } else {
+                    quiet += pause
+                    if quiet >= Self.iCloudQuietLimit, !self.iCloudIsNotAnswering { self.iCloudIsNotAnswering = true }
                 }
             }
         }
+    }
+
+    /// After this many seconds without a note arriving, iCloud counts as not answering
+    nonisolated static let iCloudQuietLimit = 20
+
+    /// How long to wait before looking again for notes that arrived: every second while they come in,
+    /// every 2 seconds while it is quiet, and every 15 seconds once iCloud does not answer. Looking is
+    /// cheap, but a Mac that is offline for hours has no use for a look every second.
+    nonisolated static func iCloudPause(afterQuietSeconds quiet: Int) -> Int {
+        quiet < 4 ? 1 : quiet < iCloudQuietLimit ? 2 : 15
     }
     
     // MARK: - Versions iCloud could not merge
