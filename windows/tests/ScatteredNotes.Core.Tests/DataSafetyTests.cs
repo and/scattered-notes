@@ -421,4 +421,51 @@ public class DataSafetyTests
         Assert.Equal("text", temp.Store.Notes.Single().Content);
         Assert.Equal(1, temp.Store.UnsavedCount);
     }
+
+    [Fact]
+    public void AVersionASyncServiceCouldNotMergeShowsAsANoteOfItsOwn()
+    {
+        using var temp = new TempStore();
+        var note = temp.Store.CreateNote("Plan", "written on the laptop");
+        // What Dropbox, OneDrive or Syncthing leave when two devices edit a note before they sync: the losing
+        // version beside the note, with the same ID in it
+        var conflict = Path.Combine(Path.GetDirectoryName(note.FilePath!)!, "Plan (conflicted copy).md");
+        var older = note.UpdatedAt.AddMinutes(-5).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ");
+        var written = $"---\nid: {note.IdString}\ntitle: Plan\nupdated_at: {older}\n---\n\nwritten on the phone\n";
+        File.WriteAllText(conflict, written);
+
+        var store = temp.Open();
+        Assert.Equal(2, store.Notes.Count);
+        Assert.Equal("written on the laptop", store.Notes.Single(n => n.Id == note.Id).Content);
+        var copy = store.Notes.Single(n => n.Id != note.Id);
+        Assert.Equal("Plan (conflicting copy)", copy.Title);
+        Assert.Equal("written on the phone", copy.Content.Trim());
+        Assert.Equal(conflict, copy.FilePath);
+        // Showing it changes no file, and it is the same note at the next start
+        Assert.Equal(written, File.ReadAllText(conflict));
+        Assert.Equal(copy.Id, temp.Open().Notes.Single(n => n.Id != note.Id).Id);
+
+        // Editing it makes it a note of its own on disk, in the same file
+        Assert.True(store.Save(copy with { Content = "written on the phone, kept" }));
+        Assert.Equal(2, temp.MarkdownFiles().Count());
+        var reopened = temp.Open();
+        Assert.Equal("written on the phone, kept", reopened.Notes.Single(n => n.Id == copy.Id).Content);
+        Assert.Equal("written on the laptop", reopened.Notes.Single(n => n.Id == note.Id).Content);
+
+        // Deleting it removes its own file, never the note's
+        reopened.Delete(reopened.Notes.Single(n => n.Id == copy.Id));
+        Assert.False(File.Exists(conflict));
+        Assert.Equal("written on the laptop", temp.Open().Notes.Single().Content);
+    }
+
+    [Fact]
+    public void TheCopyOfAVersionHasTheIdTheMacGivesIt()
+    {
+        // SHA-256 of "<ID>\n<title>\n<text>", first 16 bytes, as in the Mac app's conflictCopy(of:holding:)
+        var note = new Note { Id = Guid.Parse("11111111-2222-3333-4444-555555555555"), Title = "Plan", Content = "a" };
+        var copy = NoteStore.ConflictCopy(note, note with { Content = "b" })!;
+        var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("11111111-2222-3333-4444-555555555555\nPlan\nb"));
+        Assert.Equal(Convert.ToHexString(digest.AsSpan(0, 16)), copy.Id.ToString("N").ToUpperInvariant());
+        Assert.Null(NoteStore.ConflictCopy(note, note with { IsPinned = true }));
+    }
 }

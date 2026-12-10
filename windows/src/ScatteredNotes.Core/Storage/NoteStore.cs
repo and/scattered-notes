@@ -189,14 +189,24 @@ public sealed class NoteStore : IDisposable
         foreach (var area in areas)
             loaded.AddRange(LoadNotes(Path.Combine(AreasPath, area.Name), CategoryType.Area, area.Name));
 
-        // A crash while moving a note can leave its file in two folders. Show the newest copy and leave
-        // the other file on disk untouched
+        // Two files can hold the same note: a crash while moving it leaves its file in two folders, and a sync
+        // service that could not merge two edits keeps the losing one beside the note ("… (conflicted copy).md",
+        // "….sync-conflict-….md"). The newest shows as the note. Another that says the same is left out, and one
+        // that says something else shows as a note of its own, so no version is out of sight. No file is touched
         var newest = new Dictionary<Guid, Note>();
         foreach (var note in loaded)
         {
             if (!newest.TryGetValue(note.Id, out var seen) || seen.UpdatedAt <= note.UpdatedAt) newest[note.Id] = note;
         }
-        loaded = loaded.Where(n => newest[n.Id].FilePath == n.FilePath).ToList();
+        var shown = new List<Note>();
+        var ids = loaded.Select(n => n.Id).ToHashSet();
+        foreach (var note in loaded)
+        {
+            var winner = newest[note.Id];
+            if (winner.FilePath == note.FilePath) shown.Add(note);
+            else if (ConflictCopy(winner, note) is { } copy && ids.Add(copy.Id)) shown.Add(copy);
+        }
+        loaded = shown;
 
         // Forget files that are gone, so the caches never outgrow the folder
         var loadedPaths = loaded.Select(n => n.FilePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -498,6 +508,21 @@ public sealed class NoteStore : IDisposable
         }
         if (reload) LoadAll();
         return _unsaved.Count;
+    }
+
+    /// <summary>
+    /// A second file with the ID of <paramref name="note"/>, as a note of its own, or null when it says the same
+    /// as the note. It keeps its file, so opening, editing and deleting it work on that file; the first save
+    /// writes its new ID and title into it. The ID comes from the note and the text, the way the Mac app makes
+    /// the ID of a version iCloud could not merge, so it is the same on every load and every device.
+    /// </summary>
+    internal static Note? ConflictCopy(Note note, Note other)
+    {
+        if (other.Content == note.Content && other.Title == note.Title) return null;
+        var digest = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(note.IdString + "\n" + other.Title + "\n" + other.Content));
+        var title = (other.Title.Length == 0 ? other.DisplayTitle : other.Title) + " (conflicting copy)";
+        return other with { Id = new Guid(digest.AsSpan(0, 16), bigEndian: true), Title = title };
     }
 
     private static Note ConflictingCopy(Note note) =>
