@@ -883,8 +883,10 @@ public final class NoteStorageManager: ObservableObject {
         }
     }
 
-    /// Points the app at `newRoot` and moves every note (plus project/area folders and their
-    /// metadata) from the current folder and the default folder into it.
+    /// Points the app at `newRoot` and moves everything the app keeps in the current folder and the
+    /// default folder into it: notes at the top level, in Inbox, Projects and Areas and in any other
+    /// folder that holds notes, project icons, pictures and the date history.
+    /// When a file cannot be moved, the files moved so far go back and the app stays on the old folder.
     /// Returns the number of note files moved.
     @discardableResult
     public func relocateStorage(
@@ -904,27 +906,36 @@ public final class NoteStorageManager: ObservableObject {
 
         stopWatching()
         beginInternalOperation()
-        defer { endInternalOperation() }
-
-        var movedCount = 0
-        for source in sources {
-            for folder in ["Inbox", "Projects", "Areas"] {
-                movedCount += try moveContents(
-                    of: source.appendingPathComponent(folder, isDirectory: true),
-                    into: destination.appendingPathComponent(folder, isDirectory: true)
-                )
+        defer {
+            endInternalOperation()
+            // Also after a failed move, so the app never ends up blind to its folder
+            loadAll()
+            if enableFileWatcher {
+                startWatching()
             }
         }
+
+        var move = FolderMove()
+        do {
+            for source in sources {
+                try moveEverything(from: source, to: destination, move: &move)
+            }
+        } catch {
+            move.undo()
+            throw error
+        }
+        // From here nothing can fail: the date history is added to, never replaced, and an empty
+        // source folder that stays behind does no harm
+        for source in sources {
+            moveDateLogs(from: source, to: destination)
+        }
+        dateLogStore = nil
+        move.removeEmptiedFolders()
 
         if settings.notesDirectoryURL.standardizedFileURL.path != destination.path {
             settings.notesDirectoryURL = destination
         }
-        // Reload now rather than waiting for the async settings sink
-        loadAll()
-        if enableFileWatcher {
-            startWatching()
-        }
-        return movedCount
+        return move.noteCount
     }
 
     private static func isInside(_ child: URL, _ parent: URL) -> Bool {
@@ -932,40 +943,157 @@ public final class NoteStorageManager: ObservableObject {
         return child.path.hasPrefix(parentPath)
     }
 
-    /// Recursively moves `.md` notes and `.metadata.json` files, keeping the folder layout.
-    /// Name clashes on notes get a numeric suffix; existing metadata in the destination wins.
-    private func moveContents(of sourceDir: URL, into destDir: URL) throws -> Int {
-        let fileManager = FileManager.default
-        guard let items = try? fileManager.contentsOfDirectory(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey]) else {
-            return 0
+    /// The files one change of notes folder has moved, so a failure part way can put them back
+    private struct FolderMove {
+        var moved: [(from: URL, to: URL)] = []
+        var createdFolders: [URL] = []
+        var sourceFolders: [URL] = []
+        var noteCount = 0
+
+        mutating func moveItem(at source: URL, to target: URL) throws {
+            try FileManager.default.moveItem(at: source, to: target)
+            moved.append((source, target))
         }
-        try fileManager.createDirectory(at: destDir, withIntermediateDirectories: true)
 
-        var movedCount = 0
-        for item in items {
-            var isDir: ObjCBool = false
-            guard fileManager.fileExists(atPath: item.path, isDirectory: &isDir) else { continue }
-            let name = item.lastPathComponent
+        mutating func createFolder(at url: URL) throws {
+            guard !FileManager.default.fileExists(atPath: url.path) else { return }
+            try createFolder(at: url.deletingLastPathComponent())
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+            createdFolders.append(url)
+        }
 
-            if isDir.boolValue {
-                movedCount += try moveContents(of: item, into: destDir.appendingPathComponent(name, isDirectory: true))
-            } else if name == ".metadata.json" {
-                let target = destDir.appendingPathComponent(name)
-                if !fileManager.fileExists(atPath: target.path) {
-                    try fileManager.moveItem(at: item, to: target)
-                }
-            } else if item.pathExtension.lowercased() == "md" {
-                try fileManager.moveItem(at: item, to: uniqueDestination(for: name, in: destDir))
-                movedCount += 1
+        /// Puts every moved file back and removes the folders made for them
+        func undo() {
+            let fileManager = FileManager.default
+            for (from, to) in moved.reversed() {
+                try? fileManager.moveItem(at: to, to: from)
+            }
+            for folder in createdFolders.reversed() where Self.holdsNothing(folder) {
+                try? fileManager.removeItem(at: folder)
             }
         }
 
-        // Clean up the source folder if nothing but Finder clutter is left
-        let leftovers = (try? fileManager.contentsOfDirectory(atPath: sourceDir.path)) ?? []
-        if leftovers.allSatisfy({ $0 == ".DS_Store" }) {
-            try? fileManager.removeItem(at: sourceDir)
+        /// Removes the source folders that hold nothing but Finder clutter now, deepest first
+        func removeEmptiedFolders() {
+            for folder in sourceFolders.reversed() where Self.holdsNothing(folder) {
+                try? FileManager.default.removeItem(at: folder)
+            }
         }
-        return movedCount
+
+        private static func holdsNothing(_ folder: URL) -> Bool {
+            guard let rest = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return false }
+            return rest.allSatisfy { $0 == ".DS_Store" }
+        }
+    }
+
+    private func moveEverything(from source: URL, to destination: URL, move: inout FolderMove) throws {
+        let fileManager = FileManager.default
+        guard let items = try? fileManager.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+            return
+        }
+        for item in items {
+            let name = item.lastPathComponent
+            let isFolder = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            if !isFolder {
+                // A note at the top of the folder
+                guard item.pathExtension.lowercased() == "md" else { continue }
+                try move.createFolder(at: destination)
+                try move.moveItem(at: item, to: uniqueDestination(for: name, in: destination))
+                move.noteCount += 1
+            } else if name.lowercased() == Attachments.folderName {
+                try movePictures(from: item, to: destination.appendingPathComponent(Attachments.folderName, isDirectory: true), move: &move)
+            } else {
+                // Inbox, Projects, Areas, and any other folder with notes in it. A folder with no
+                // notes is not the app's, so it stays where it is.
+                try moveNotes(of: item, into: destination.appendingPathComponent(name, isDirectory: true), move: &move)
+            }
+        }
+    }
+
+    /// Recursively moves `.md` notes and `.metadata.json` files, keeping the folder layout.
+    /// Name clashes on notes get a numeric suffix; existing metadata in the destination wins.
+    private func moveNotes(of sourceDir: URL, into destDir: URL, move: inout FolderMove) throws {
+        let fileManager = FileManager.default
+        guard let items = try? fileManager.contentsOfDirectory(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey]) else {
+            return
+        }
+        move.sourceFolders.append(sourceDir)
+        let notesBefore = move.noteCount
+        var metadata: URL?
+        for item in items {
+            let name = item.lastPathComponent
+            let isFolder = (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            if isFolder {
+                guard !name.hasPrefix(".") else { continue }
+                try moveNotes(of: item, into: destDir.appendingPathComponent(name, isDirectory: true), move: &move)
+            } else if name == ".metadata.json" {
+                metadata = item
+            } else if item.pathExtension.lowercased() == "md", !name.hasPrefix(".") {
+                try move.createFolder(at: destDir)
+                try move.moveItem(at: item, to: uniqueDestination(for: name, in: destDir))
+                move.noteCount += 1
+            }
+        }
+        // The icon goes with a folder that had notes, and with a project that has none yet
+        if let metadata, move.noteCount > notesBefore || isEmptyProject(sourceDir) {
+            try move.createFolder(at: destDir)
+            let target = destDir.appendingPathComponent(".metadata.json")
+            if !fileManager.fileExists(atPath: target.path) {
+                try move.moveItem(at: metadata, to: target)
+            } else {
+                // The destination's icon wins; the source's copy must not keep its folder alive
+                try? fileManager.removeItem(at: metadata)
+            }
+        }
+    }
+
+    /// A folder directly in a Projects/ folder: a project, also when it has no notes yet
+    private func isEmptyProject(_ folder: URL) -> Bool {
+        folder.deletingLastPathComponent().lastPathComponent.lowercased() == "projects"
+    }
+
+    /// Moves every picture. A note finds a picture by its name, so a picture never gets a new name:
+    /// when the destination has one of the same name, that one is kept and the source's stays behind
+    /// unless both are the same file.
+    private func movePictures(from sourceDir: URL, to destDir: URL, move: inout FolderMove) throws {
+        let fileManager = FileManager.default
+        guard let items = try? fileManager.contentsOfDirectory(at: sourceDir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else {
+            return
+        }
+        move.sourceFolders.append(sourceDir)
+        for item in items where (try? item.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
+            let target = destDir.appendingPathComponent(item.lastPathComponent)
+            if fileManager.fileExists(atPath: target.path) {
+                if fileManager.contentsEqual(atPath: item.path, andPath: target.path) {
+                    try? fileManager.removeItem(at: item)
+                }
+                continue
+            }
+            try move.createFolder(at: destDir)
+            try move.moveItem(at: item, to: target)
+        }
+    }
+
+    /// Adds each device's date history to the destination's file for that device. Reading drops
+    /// repeated entries, so adding the same lines twice does no harm.
+    private func moveDateLogs(from source: URL, to destination: URL) {
+        let fileManager = FileManager.default
+        let names = (try? fileManager.contentsOfDirectory(atPath: source.path)) ?? []
+        for name in names where DateChangeLog.isLogFile(name) {
+            let file = source.appendingPathComponent(name)
+            let target = destination.appendingPathComponent(name)
+            if !fileManager.fileExists(atPath: target.path) {
+                try? fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+                try? fileManager.moveItem(at: file, to: target)
+                continue
+            }
+            guard var lines = try? Data(contentsOf: file), !lines.isEmpty,
+                  let handle = try? FileHandle(forWritingTo: target) else { continue }
+            defer { try? handle.close() }
+            if lines.last != 0x0A { lines.append(0x0A) }
+            guard (try? handle.seekToEnd()) != nil, (try? handle.write(contentsOf: lines)) != nil else { continue }
+            try? fileManager.removeItem(at: file)
+        }
     }
 
     private func uniqueDestination(for fileName: String, in directory: URL) -> URL {
