@@ -161,6 +161,22 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Re-reads the folder, picking up notes changed on other devices. */
     fun reload() = onStore { read() }
 
+    private val _refreshing = MutableStateFlow(false)
+    /** True from a pull to refresh until the folder has been read, so the pulled-down circle stays that long */
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
+    /** Reads the folder again because the person asked for it */
+    fun refresh() {
+        _refreshing.value = true
+        onStore {
+            try {
+                read()
+            } finally {
+                _refreshing.value = false
+            }
+        }
+    }
+
     private fun NoteStore.read() {
         folderProblem = try {
             loadAll()
@@ -240,8 +256,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun capture(text: String, category: CategoryType, targetName: String?, tags: List<String>) =
-        onStore { createNote(content = text, category = category, targetName = targetName, tags = tags) }
+    /** Saves a captured thought as a note. [onDone] hears whether it is in the folder, on the main thread. */
+    fun capture(text: String, category: CategoryType, targetName: String?, tags: List<String>, onDone: (saved: Boolean) -> Unit) {
+        viewModelScope.launch(io) {
+            val saved = try {
+                val note = store.createNote(content = text, category = category, targetName = targetName, tags = tags)
+                store.notes.any { it.id == note.id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            publish()
+            launch(Dispatchers.Main) { onDone(saved) }
+        }
+    }
 
     fun useFolder(tree: Uri) {
         val resolver = getApplication<Application>().contentResolver
