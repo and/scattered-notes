@@ -87,14 +87,137 @@ class LostFolder(override val name: String) : NoteFolder {
     override fun delete(name: String): Boolean = false
 }
 
-/** A folder reached through the Storage Access Framework, identified by its document ID within a granted tree. */
+/** A file or folder as its provider lists it; [modified] is null and [size] -1 when the provider does not say. */
+data class Doc(val id: String, val name: String, val isFolder: Boolean, val modified: Instant?, val size: Long)
+
+/**
+ * The calls a [TreeFolder] makes to the provider of a picked folder. Each is one round trip to another app,
+ * far slower than a call to the file system. All throw [IOException] when the provider fails, unless said.
+ */
+interface Documents {
+    /** Everything in the folder. An error when it cannot be listed, never an empty list. */
+    fun list(parentId: String): List<Doc>
+    /** One file or folder as it is now; null when it is gone or the provider cannot say */
+    fun stat(id: String): Doc?
+    fun read(id: String): String
+    /** Empties the file and fills it with [text] */
+    fun write(id: String, text: String)
+    /** Makes a file or folder named [name] and returns its ID */
+    fun create(parentId: String, name: String, folder: Boolean): String
+    /** false when it could not be deleted; does not throw */
+    fun delete(id: String): Boolean
+}
+
+/**
+ * A folder reached through the Storage Access Framework, identified by its document ID within a granted tree.
+ *
+ * A provider has no "the file named X in this folder": the only way from a name to a file is to list the whole
+ * folder. So each listing is remembered in [listings], shared by every folder of the tree, and reading, writing
+ * or deleting a file goes straight to its ID. Without that, reading a folder of n notes listed it n times.
+ * [folders] and [files] always list afresh; a name that is not in the remembered listing, or an ID the provider
+ * no longer knows, makes the folder be listed again before anything is concluded or created.
+ * Like [NoteStore], use it from one thread at a time.
+ */
 class TreeFolder(
-    private val resolver: ContentResolver,
-    private val treeUri: Uri,
+    private val docs: Documents,
+    private val listings: MutableMap<String, MutableMap<String, Doc>>,
     private val documentId: String,
     override val name: String,
 ) : NoteFolder {
-    private data class Child(val id: String, val name: String, val isFolder: Boolean, val modified: Instant?, val size: Long)
+    private fun list(): MutableMap<String, Doc> {
+        val byName = LinkedHashMap<String, Doc>()
+        // Two files can show the same name in some providers; the first one listed is the one used
+        for (doc in docs.list(documentId)) if (doc.name.isNotEmpty()) byName.putIfAbsent(doc.name, doc)
+        listings[documentId] = byName
+        return byName
+    }
+
+    private fun child(name: String): Doc? = listings[documentId]?.get(name) ?: list()[name]
+
+    private fun remember(doc: Doc) {
+        listings.getOrPut(documentId) { LinkedHashMap() }[doc.name] = doc
+    }
+
+    private fun sub(doc: Doc) = TreeFolder(docs, listings, doc.id, doc.name)
+
+    override fun folders(): List<NoteFolder> = list().values.filter { it.isFolder && !it.name.startsWith(".") }.map { sub(it) }
+
+    override fun files(): List<FileEntry> = list().values.filter { !it.isFolder }.map { FileEntry(it.name, it.modified, it.size) }
+
+    override fun file(name: String): FileEntry? {
+        val known = child(name) ?: return null
+        val now = try { docs.stat(known.id) } catch (_: IOException) { null }
+            // Gone, or moved to another ID: the listing says which
+            ?: list()[name]
+            ?: return null
+        if (now.isFolder) return null
+        remember(now.copy(name = name))
+        return FileEntry(name, now.modified, now.size)
+    }
+
+    override fun folder(name: String, create: Boolean): NoteFolder? {
+        child(name)?.let { return if (it.isFolder) sub(it) else null }
+        if (!create) return null
+        val made = Doc(docs.create(documentId, name, folder = true), name, isFolder = true, modified = null, size = -1)
+        remember(made)
+        return sub(made)
+    }
+
+    override fun read(name: String): String? = try {
+        child(name)?.let { known ->
+            try {
+                docs.read(known.id)
+            } catch (e: IOException) {
+                // The ID may be an old one: a sync app replaced the file. The listing has the new one
+                val now = list()[name]
+                if (now == null || now.id == known.id) throw e
+                docs.read(now.id)
+            }
+        }
+    } catch (_: IOException) {
+        null
+    }
+
+    override fun write(name: String, text: String) {
+        val known = child(name)
+        if (known != null) {
+            try {
+                return docs.write(known.id, text)
+            } catch (e: IOException) {
+                val now = list()[name]
+                if (now != null && now.id == known.id) throw e
+                if (now != null) return docs.write(now.id, text)
+                // Gone meanwhile: made again below
+            }
+        }
+        val made = Doc(docs.create(documentId, name, folder = false), name, isFolder = false, modified = null, size = -1)
+        remember(made)
+        docs.write(made.id, text)
+    }
+
+    override fun delete(name: String): Boolean = try {
+        child(name)?.let { known ->
+            docs.delete(known.id).also { deleted -> if (deleted) listings[documentId]?.remove(name) }
+        } ?: false
+    } catch (_: IOException) {
+        false
+    }
+
+    companion object {
+        fun root(resolver: ContentResolver, treeUri: Uri): TreeFolder =
+            TreeFolder(ProviderDocuments(resolver, treeUri), mutableMapOf(), DocumentsContract.getTreeDocumentId(treeUri), "Notes")
+    }
+}
+
+/** [Documents] of a folder picked with Android's folder picker. */
+class ProviderDocuments(private val resolver: ContentResolver, private val treeUri: Uri) : Documents {
+    private val columns = arrayOf(
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        DocumentsContract.Document.COLUMN_SIZE,
+    )
 
     /**
      * Runs a call to the folder's provider. A provider that lost the folder, or the permission for it,
@@ -108,82 +231,50 @@ class TreeFolder(
         throw IOException("Could not $what", e)
     }
 
-    private fun children(): List<Child> = provider("list $name") {
-        val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
-        val columns = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_MIME_TYPE,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED,
-            DocumentsContract.Document.COLUMN_SIZE,
-        )
-        val result = mutableListOf<Child>()
-        // No cursor means the provider could not list the folder, which is not the same as an empty one
-        val rows = resolver.query(uri, columns, null, null, null) ?: throw IOException("Could not list $name")
-        rows.use { cursor ->
-            while (cursor.moveToNext()) {
-                val name = cursor.getString(1) ?: ""
-                if (name.isEmpty()) continue
-                result.add(
-                    Child(
-                        id = cursor.getString(0),
-                        name = name,
-                        isFolder = cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
-                        modified = if (cursor.isNull(3)) null else Instant.ofEpochMilli(cursor.getLong(3)),
-                        size = if (cursor.isNull(4)) -1 else cursor.getLong(4),
-                    )
+    private fun uriOf(id: String) = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
+
+    private fun rows(uri: Uri): List<Doc>? = resolver.query(uri, columns, null, null, null)?.use { cursor ->
+        val result = mutableListOf<Doc>()
+        while (cursor.moveToNext()) {
+            result.add(
+                Doc(
+                    id = cursor.getString(0),
+                    name = cursor.getString(1) ?: "",
+                    isFolder = cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
+                    modified = if (cursor.isNull(3)) null else Instant.ofEpochMilli(cursor.getLong(3)),
+                    size = if (cursor.isNull(4)) -1 else cursor.getLong(4),
                 )
-            }
+            )
         }
         result
     }
 
-    private fun child(name: String) = children().firstOrNull { it.name == name }
-
-    private fun uriOf(id: String) = DocumentsContract.buildDocumentUriUsingTree(treeUri, id)
-
-    override fun folders(): List<NoteFolder> =
-        children().filter { it.isFolder && !it.name.startsWith(".") }.map { TreeFolder(resolver, treeUri, it.id, it.name) }
-
-    override fun files(): List<FileEntry> =
-        children().filter { !it.isFolder }.map { FileEntry(it.name, it.modified, it.size) }
-
-    override fun folder(name: String, create: Boolean): NoteFolder? {
-        child(name)?.let { return if (it.isFolder) TreeFolder(resolver, treeUri, it.id, it.name) else null }
-        if (!create) return null
-        val created = provider("make $name") {
-            DocumentsContract.createDocument(resolver, uriOf(documentId), DocumentsContract.Document.MIME_TYPE_DIR, name)
-        } ?: throw IOException("Could not make $name")
-        return TreeFolder(resolver, treeUri, DocumentsContract.getDocumentId(created), name)
+    override fun list(parentId: String): List<Doc> = provider("list the folder") {
+        // No cursor means the provider could not list the folder, which is not the same as an empty one
+        rows(DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentId)) ?: throw IOException("Could not list the folder")
     }
 
-    override fun read(name: String): String? = try {
-        child(name)?.let { file ->
-            provider("read $name") { resolver.openInputStream(uriOf(file.id))?.use { it.readBytes().decodeToString() } }
-        }
-    } catch (_: IOException) {
-        null
+    override fun stat(id: String): Doc? = provider("look at the file") { rows(uriOf(id))?.firstOrNull() }
+
+    override fun read(id: String): String = provider("read the file") {
+        resolver.openInputStream(uriOf(id))?.use { it.readBytes().decodeToString() } ?: throw IOException("Could not open the file")
     }
 
-    override fun write(name: String, text: String) {
-        provider("write $name") {
-            val uri = child(name)?.let { uriOf(it.id) }
-                // octet-stream keeps the name exactly as given; a text type could make the provider add an extension
-                ?: DocumentsContract.createDocument(resolver, uriOf(documentId), "application/octet-stream", name)
-                ?: throw IOException("Could not create $name")
-            // "wt" truncates, so a shorter note leaves no tail of the old one
-            resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } ?: throw IOException("Could not open $name")
-        }
+    override fun write(id: String, text: String) = provider("write the file") {
+        // "wt" truncates, so a shorter note leaves no tail of the old one
+        resolver.openOutputStream(uriOf(id), "wt")?.use { it.write(text.toByteArray()) } ?: throw IOException("Could not open the file")
     }
 
-    override fun delete(name: String): Boolean = try {
-        child(name)?.let { file -> provider("delete $name") { DocumentsContract.deleteDocument(resolver, uriOf(file.id)) } } ?: false
+    override fun create(parentId: String, name: String, folder: Boolean): String = provider("make $name") {
+        // octet-stream keeps a file's name exactly as given; a text type could make the provider add an extension
+        val type = if (folder) DocumentsContract.Document.MIME_TYPE_DIR else "application/octet-stream"
+        val made = DocumentsContract.createDocument(resolver, uriOf(parentId), type, name) ?: throw IOException("Could not make $name")
+        DocumentsContract.getDocumentId(made)
+    }
+
+    override fun delete(id: String): Boolean = try {
+        provider("delete the file") { DocumentsContract.deleteDocument(resolver, uriOf(id)) }
     } catch (_: IOException) {
         false
-    }
-
-    companion object {
-        fun root(resolver: ContentResolver, treeUri: Uri): TreeFolder =
-            TreeFolder(resolver, treeUri, DocumentsContract.getTreeDocumentId(treeUri), "Notes")
     }
 }
