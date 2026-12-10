@@ -13,6 +13,13 @@ public final class QuickCapturePanel: NSPanel {
     /// Opens a new Quick Note panel: where the last one was left, or beside the newest one already open
     public static func present() {
         let panel = QuickCapturePanel()
+        // The shortcut works from any app; that app gets the keyboard back when the note is done
+        if let front = NSWorkspace.shared.frontmostApplication, front != .current {
+            panel.appToReturnTo = front
+        } else {
+            // Opened from another Quick Note that itself came from another app
+            panel.appToReturnTo = open.last?.appToReturnTo
+        }
         panel.showPanel(besides: open.last)
         open.append(panel)
     }
@@ -78,6 +85,9 @@ public final class QuickCapturePanel: NSPanel {
         }
     }
 
+    /// The app that was in front when the panel opened, when it was not this one
+    private var appToReturnTo: NSRunningApplication?
+
     private static let frameKey = "QuickCapturePanelFrame"
     /// Whether the person has placed or sized the panel before: then it opens where they left it
     private var hasSavedFrame = false
@@ -130,8 +140,14 @@ public final class QuickCapturePanel: NSPanel {
     public func hidePanel() {
         NotificationCenter.default.post(name: Self.willHideNotification, object: self, userInfo: ["token": token])
         rememberFrame()
+        // Only when the note was finished from the panel itself: a click on another window of this
+        // app, or on another app, has already said where the keyboard goes
+        let returnTo = isKeyWindow && NSApp.isActive ? appToReturnTo : nil
         orderOut(nil)
         Self.open.removeAll { $0 === self }
+        if let returnTo, !returnTo.isTerminated, !Self.open.contains(where: \.isVisible) {
+            returnTo.activate()
+        }
     }
     
     /// The red button closes like Esc does: the note is filed, and the panel goes
