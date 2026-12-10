@@ -775,7 +775,8 @@ public struct NoteDetailEditorView: View {
     
     private func addPicked() {
         let files = NoteAttachments.pick()
-        insertPictureLinks(NoteAttachments.save(files: files, root: storageManager.rootURL))
+        let root = storageManager.rootURL
+        Task { insertPictureLinks(await NoteAttachments.saveInBackground(files: files, root: root)) }
     }
 
     /// Pictures dragged in from Finder, Photos or a browser
@@ -785,17 +786,14 @@ public struct NoteDetailEditorView: View {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url else { return }
-                    DispatchQueue.main.async {
-                        insertPictureLinks(NoteAttachments.save(files: [url], root: root))
-                    }
+                    // Still off the main thread here: the picture is made smaller and written before going back
+                    let markdown = NoteAttachments.save(files: [url], root: root)
+                    DispatchQueue.main.async { insertPictureLinks(markdown) }
                 }
             } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                 provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data else { return }
-                    DispatchQueue.main.async {
-                        guard let markdown = try? Attachments.save(imageData: data, root: root) else { return }
-                        insertPictureLinks([markdown])
-                    }
+                    guard let data, let markdown = try? Attachments.save(imageData: data, root: root) else { return }
+                    DispatchQueue.main.async { insertPictureLinks([markdown]) }
                 }
             }
         }

@@ -47,8 +47,10 @@ struct AddPictureMenu: View {
         let root = storage.rootURL
         var links: [String] = []
         for item in items {
+            // Made smaller and written off the main thread, so the screen keeps moving meanwhile
             guard let data = try? await item.loadTransferable(type: Data.self),
-                  let markdown = try? Attachments.save(imageData: data, root: root) else { failed = true; continue }
+                  let markdown = await Task.detached(priority: .userInitiated, operation: { try? Attachments.save(imageData: data, root: root) }).value
+            else { failed = true; continue }
             links.append(markdown)
         }
         onAdd(links)
@@ -56,12 +58,15 @@ struct AddPictureMenu: View {
 
     private func addScanned(_ pages: [UIImage]) {
         let root = storage.rootURL
-        let links = pages.compactMap { page -> String? in
-            guard let data = page.jpegData(compressionQuality: 0.9) else { return nil }
-            return try? Attachments.save(imageData: data, root: root)
+        // Each page as JPEG data here; making it smaller and writing it happens off the main thread
+        let scans = pages.compactMap { $0.jpegData(compressionQuality: 0.9) }
+        Task {
+            let links = await Task.detached(priority: .userInitiated) {
+                scans.compactMap { try? Attachments.save(imageData: $0, root: root) }
+            }.value
+            if links.count < pages.count { failed = true }
+            onAdd(links)
         }
-        if links.count < pages.count { failed = true }
-        onAdd(links)
     }
 }
 
