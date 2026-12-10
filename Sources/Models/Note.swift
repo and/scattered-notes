@@ -180,6 +180,18 @@ extension Note {
     public static func togglingChecklistLine(
         _ lineIndex: Int, in content: String, occurrence: Date? = nil, now: Date = Date(), calendar: Calendar = .current
     ) -> String {
+        // A log note's times are not part of what a line says: "- [x]" goes before the words, after the time
+        if LogLines.hasStamps(content) {
+            return LogLines.changing(content, around: lineIndex, now: now, calendar: calendar) {
+                togglingPlainChecklistLine(lineIndex, in: $0, occurrence: occurrence, now: now, calendar: calendar)
+            }
+        }
+        return togglingPlainChecklistLine(lineIndex, in: content, occurrence: occurrence, now: now, calendar: calendar)
+    }
+
+    private static func togglingPlainChecklistLine(
+        _ lineIndex: Int, in content: String, occurrence: Date?, now: Date, calendar: Calendar
+    ) -> String {
         if let repeating = AgendaExtractor.togglingRepeating(lineIndex, in: content, occurrence: occurrence, now: now, calendar: calendar) {
             return repeating
         }

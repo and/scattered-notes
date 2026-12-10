@@ -144,4 +144,42 @@ final class LogNotesTests: XCTestCase {
         let resolved = AgendaExtractor.resolvingDates(in: content, previous: nil, previousUpdatedAt: nil, now: morning, calendar: calendar)
         XCTAssertEqual(resolved, "Log - plans\n2026-11-05T11:40:00+05:30 call the bank tomorrow 📅 2026-11-06")
     }
+
+    // MARK: - Times stay as they were written
+
+    func testTicksAndSavesLeaveEveryTimeAsWritten() {
+        // Written in India, read on a device one hour ahead of UTC
+        var away = Calendar(identifier: .gregorian)
+        away.timeZone = TimeZone(secondsFromGMT: 3600)!
+        let now = away.date(from: DateComponents(year: 2026, month: 11, day: 20, hour: 9))!
+        let log = [
+            "Log - food",
+            "2026-11-18T08:00:00+05:30 - [ ] log daily food 🔁 every day 📅 2026-11-18",
+            "2026-11-18T09:00:00+05:30 - [ ] call mom",
+            "2026-11-18T10:00:00+05:30 buy milk tomorrow",
+            "ran 5k ⏱ 2026-11-05 11:34",
+        ]
+        func lines(_ text: String) -> [String] { text.components(separatedBy: "\n") }
+
+        let saved = lines(AgendaExtractor.resolvingDates(in: log.joined(separator: "\n"), previous: nil, previousUpdatedAt: nil, now: now, calendar: away))
+        XCTAssertEqual(saved, [log[0], log[1], log[2], log[3] + " 📅 2026-11-21", log[4]])
+
+        let dated = lines(AgendaExtractor.settingDate(now, onLine: 2, in: log.joined(separator: "\n"), calendar: away))
+        XCTAssertEqual(dated, [log[0], log[1], log[2] + " 📅 2026-11-20", log[3], log[4]])
+
+        // A tick goes before the words, after the time
+        let ticked = lines(Note.togglingChecklistLine(2, in: log.joined(separator: "\n"), now: now, calendar: away))
+        XCTAssertEqual(ticked[2], "2026-11-18T09:00:00+05:30 - [x] call mom")
+        let done = lines(Note.togglingChecklistLine(3, in: log.joined(separator: "\n"), now: now, calendar: away))
+        XCTAssertEqual(done[3], "2026-11-18T10:00:00+05:30 - [x] buy milk tomorrow")
+        XCTAssertEqual(done[4], log[4])
+
+        // Ticking a day of a repeating to-do adds its record as a line of the log, with the time of the tick
+        let repeated = lines(Note.togglingChecklistLine(1, in: log.joined(separator: "\n"), now: now, calendar: away))
+        XCTAssertEqual(repeated, [log[0], log[1],
+                                  "2026-11-20T09:00:00+01:00 - [x] log daily food 🔁 every day 📅 2026-11-20 ✅ 2026-11-20",
+                                  log[2], log[3], log[4]])
+        // Unticking that record takes its line away and leaves the other times on their lines
+        XCTAssertEqual(lines(Note.togglingChecklistLine(2, in: repeated.joined(separator: "\n"), now: now, calendar: away)), log)
+    }
 }
