@@ -309,4 +309,71 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertEqual(mdFiles(in: root).count, 30, "a note overwrote another one's file")
         XCTAssertEqual(Set(makeManager(root: root).notes.map(\.content)).count, 30)
     }
+
+    // MARK: - A file changed by another device is never saved over unseen
+
+    /// Rewrites a note's file the way another device does: new text, later date, no reload in the app
+    @MainActor
+    private func changeElsewhere(_ note: Note, content: String, in manager: NoteStorageManager) throws {
+        var other = try XCTUnwrap(manager.notes.first { $0.id == note.id })
+        other.content = content
+        let file = try XCTUnwrap(other.filePath)
+        try other.serializeToMarkdown().write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+    }
+
+    @MainActor
+    func testSavingAnOlderCopyDoesNotReplaceANewerFile() throws {
+        let manager = makeManager(root: makeRoot())
+        let note = manager.createNote(title: "Trip", content: "pack bag")
+        try changeElsewhere(note, content: "pack bag\nbook taxi", in: manager)
+
+        var typed = note
+        typed.content = "pack bag and shoes"
+        XCTAssertEqual(manager.save(note: typed), .changedElsewhere)
+        XCTAssertEqual(manager.notes.first?.content, "pack bag\nbook taxi", "the newer version is shown")
+        XCTAssertTrue(try String(contentsOf: XCTUnwrap(note.filePath), encoding: .utf8).contains("book taxi"))
+
+        // Once the newer version has been seen, saving over it is the person's choice
+        var kept = try XCTUnwrap(manager.notes.first)
+        kept.content = "pack bag and shoes"
+        XCTAssertEqual(manager.save(note: kept), .saved)
+        XCTAssertEqual(manager.notes.first?.content, "pack bag and shoes")
+    }
+
+    @MainActor
+    func testAFileWhoseDateAloneChangedIsStillSaved() throws {
+        let manager = makeManager(root: makeRoot())
+        var note = manager.createNote(title: "Same", content: "text")
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: XCTUnwrap(note.filePath).path)
+        note.content = "text and more"
+        XCTAssertEqual(manager.save(note: note), .saved)
+        XCTAssertEqual(manager.save(note: try XCTUnwrap(manager.notes.first)), .unchanged)
+    }
+
+    @MainActor
+    func testTickingAndPinningKeepAChangeMadeElsewhere() throws {
+        let manager = makeManager(root: makeRoot())
+        let note = manager.createNote(title: "List", content: "- [ ] milk\n- [ ] eggs")
+        try changeElsewhere(note, content: "added on the phone\n- [ ] milk\n- [ ] eggs", in: manager)
+
+        // The Dashboard still shows the older copy, where eggs is line 1
+        manager.toggleChecklistItem(noteID: note.id, lineIndex: 1)
+        XCTAssertTrue(try XCTUnwrap(manager.notes.first).content.hasPrefix("added on the phone\n- [ ] milk\n- [x] eggs"), manager.notes.first?.content ?? "")
+
+        try changeElsewhere(note, content: "second change\n- [ ] milk", in: manager)
+        manager.togglePin(note: note)
+        let pinned = try XCTUnwrap(manager.notes.first)
+        XCTAssertTrue(pinned.isPinned)
+        XCTAssertEqual(pinned.content, "second change\n- [ ] milk")
+    }
+
+    @MainActor
+    func testTickingALineThatIsGoneElsewhereChangesNothing() throws {
+        let manager = makeManager(root: makeRoot())
+        let note = manager.createNote(title: "List", content: "- [ ] milk\n- [ ] eggs")
+        try changeElsewhere(note, content: "- [ ] milk\n- [ ] bread", in: manager)
+        manager.toggleChecklistItem(noteID: note.id, lineIndex: 1)
+        XCTAssertEqual(manager.notes.first?.content, "- [ ] milk\n- [ ] bread")
+    }
 }

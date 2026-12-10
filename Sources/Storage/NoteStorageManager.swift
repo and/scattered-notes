@@ -404,16 +404,70 @@ public final class NoteStorageManager: ObservableObject {
         return notes.first { $0.id == note.id } ?? note
     }
     
-    public func save(note: Note) {
+    /// What `save(note:)` did
+    public enum SaveResult: Equatable, Sendable {
+        case saved
+        /// The note already was as given, so nothing was written
+        case unchanged
+        /// The note's file was changed by another device or app since it was last read. Nothing was written,
+        /// and the newer version is now in `notes`, for the caller to show or to ask which to keep.
+        case changedElsewhere
+    }
+
+    private static func sameNote(_ a: Note, _ b: Note) -> Bool {
+        a.title == b.title && a.content == b.content && a.categoryType == b.categoryType
+            && a.targetName == b.targetName && a.tags == b.tags && a.isPinned == b.isPinned
+    }
+
+    /// Whether the file changed on disk since the app last read or wrote it. A file that is gone has
+    /// nothing in it to lose.
+    private func fileChangedElsewhere(_ file: URL) -> Bool {
+        guard let cached = fileCache[file.path] else { return false }
+        // A new URL, because a URL keeps the values it was first asked for
+        let values = try? URL(fileURLWithPath: file.path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        guard let modified = values?.contentModificationDate else { return false }
+        return cached.modified != modified || cached.size != values?.fileSize
+    }
+
+    /// The note as it is on disk now: `note`'s file is read again when it changed since it was last read,
+    /// so a change made from an older copy in memory never goes over a version saved on another device
+    private func upToDate(_ note: Note) -> Note {
+        if let file = notes.first(where: { $0.id == note.id })?.filePath, fileChangedElsewhere(file) {
+            loadAll()
+        }
+        return notes.first { $0.id == note.id } ?? note
+    }
+
+    /// The same for a change to one line: also finds the line again when the newer version moved it.
+    /// Nil when the note is gone, or the line is no longer there or cannot be told from another.
+    private func upToDate(noteID: UUID, lineIndex: Int) -> (note: Note, lineIndex: Int)? {
+        guard let shown = notes.first(where: { $0.id == noteID }) else { return nil }
+        let fresh = upToDate(shown)
+        guard notes.contains(where: { $0.id == noteID }) else { return nil }
+        if fresh.content == shown.content { return (fresh, lineIndex) }
+        let old = shown.content.components(separatedBy: .newlines)
+        let new = fresh.content.components(separatedBy: .newlines)
+        guard old.indices.contains(lineIndex) else { return nil }
+        if new.indices.contains(lineIndex), new[lineIndex] == old[lineIndex] { return (fresh, lineIndex) }
+        let places = new.indices.filter { new[$0] == old[lineIndex] }
+        return places.count == 1 ? (fresh, places[0]) : nil
+    }
+
+    /// Writes the note. A note whose file was changed elsewhere since it was last read is not written:
+    /// see `SaveResult.changedElsewhere`.
+    @discardableResult
+    public func save(note: Note) -> SaveResult {
         // If note already exists, verify something actually changed before updating timestamp and re-sorting
         if let existing = notes.first(where: { $0.id == note.id }) {
-            if existing.title == note.title &&
-               existing.content == note.content &&
-               existing.categoryType == note.categoryType &&
-               existing.targetName == note.targetName &&
-               existing.tags == note.tags &&
-               existing.isPinned == note.isPinned {
-                return
+            if Self.sameNote(existing, note) {
+                return .unchanged
+            }
+            if let file = existing.filePath, fileChangedElsewhere(file) {
+                loadAll()
+                // Only the file's date may have changed, as a sync service does; then there is nothing newer
+                if let newer = notes.first(where: { $0.id == note.id }), !Self.sameNote(newer, existing) {
+                    return .changedElsewhere
+                }
             }
         }
         
@@ -469,6 +523,7 @@ public final class NoteStorageManager: ObservableObject {
         } catch {
             print("Failed to save note \(updatedNote.id): \(error)")
         }
+        return .saved
     }
     
     public func delete(note: Note) {
@@ -484,7 +539,7 @@ public final class NoteStorageManager: ObservableObject {
     }
     
     public func move(note: Note, to category: CategoryType, targetName: String?) {
-        var updatedNote = note
+        var updatedNote = upToDate(note)
         updatedNote.categoryType = category
         updatedNote.targetName = targetName
         save(note: updatedNote)
@@ -492,8 +547,9 @@ public final class NoteStorageManager: ObservableObject {
     
     /// `occurrence` is the day of a repeating to-do to tick; see `Note.togglingChecklistLine`
     public func toggleChecklistItem(noteID: UUID, lineIndex: Int, occurrence: Date? = nil) {
-        guard var note = notes.first(where: { $0.id == noteID }) else { return }
-        note.content = Note.togglingChecklistLine(lineIndex, in: note.content, occurrence: occurrence)
+        guard let current = upToDate(noteID: noteID, lineIndex: lineIndex) else { return }
+        var note = current.note
+        note.content = Note.togglingChecklistLine(current.lineIndex, in: note.content, occurrence: occurrence)
         save(note: note)
     }
     
@@ -509,8 +565,10 @@ public final class NoteStorageManager: ObservableObject {
     /// Sets the day the to-do on `lineIndex` refers to, writes it into the note as a `📅` marker and
     /// records the change in the date log. Does nothing when the line already has that day.
     public func setDate(noteID: UUID, lineIndex: Int, to day: Date, calendar: Calendar = .current) {
-        guard var note = notes.first(where: { $0.id == noteID }),
-              let key = AgendaExtractor.lineKey(onLine: lineIndex, in: note.content) else { return }
+        guard let current = upToDate(noteID: noteID, lineIndex: lineIndex),
+              let key = AgendaExtractor.lineKey(onLine: current.lineIndex, in: current.note.content) else { return }
+        var note = current.note
+        let lineIndex = current.lineIndex
         let day = calendar.startOfDay(for: day)
         let old = agendaItems(for: note).first { $0.lineIndex == lineIndex }?.date
         guard old != day else { return }
@@ -586,7 +644,7 @@ public final class NoteStorageManager: ObservableObject {
     }
     
     public func togglePin(note: Note) {
-        var updated = note
+        var updated = upToDate(note)
         updated.isPinned.toggle()
         save(note: updated)
     }
