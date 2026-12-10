@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.scatterednotes.core.AgendaItem
 import com.scatterednotes.core.CategoryType
+import com.scatterednotes.core.Mentions
 import com.scatterednotes.core.Note
 import com.scatterednotes.core.ProjectArea
 import com.scatterednotes.storage.AppFolder
@@ -27,7 +28,12 @@ data class NotesState(
     val projects: List<ProjectArea> = emptyList(),
     val agenda: List<AgendaItem> = emptyList(),
     val loaded: Boolean = false,
+    /** Goes up each time the store is read again, so a screen can tell an older state from a newer one */
+    val revision: Long = 0,
 )
+
+/** How a save ended: the note as written, or null when it could not be written, and the first state that holds it. */
+data class SaveResult(val note: Note?, val revision: Long)
 
 /**
  * Owns the note store and runs every file operation on one background thread, in order, so the UI never
@@ -49,6 +55,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Name of the picked folder, or null when notes are kept in the app's own storage. */
     val folderName: StateFlow<String?> = _folderName.asStateFlow()
 
+    private val _problem = MutableStateFlow<String?>(null)
+    /** Something that went wrong and the person should know about, until [problemShown] */
+    val problem: StateFlow<String?> = _problem.asStateFlow()
+
+    fun problemShown() {
+        _problem.value = null
+    }
+
+    /** Only read and written on the storage thread */
+    private var revision = 0L
+
     init {
         openFolder()
     }
@@ -63,7 +80,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun publish() {
-        _state.value = NotesState(store.notes, store.projects, store.agendaItems(), loaded = true)
+        revision++
+        _state.value = NotesState(store.notes, store.projects, store.agendaItems(), loaded = true, revision = revision)
     }
 
     private fun onStore(action: NoteStore.() -> Unit) {
@@ -76,25 +94,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Re-reads the folder, picking up notes changed on other devices. */
     fun reload() = onStore { loadAll() }
 
-    fun save(note: Note) = onStore { save(note) }
+    /**
+     * Saves what was typed in a note's editor. The text goes onto the note as the store has it at that
+     * moment, not onto the copy a screen was showing, so a pin or a tick made just before is kept.
+     * [onDone] hears how it ended, on the main thread. With [create] a note not in the store yet is made;
+     * otherwise a note that is gone, deleted on another device for one, is not put back.
+     */
+    fun saveText(id: UUID, title: String, content: String, create: Boolean, onDone: (SaveResult) -> Unit = {}) {
+        viewModelScope.launch(io) {
+            val base = store.notes.firstOrNull { it.id == id } ?: if (create) Note(id = id) else null
+            val saved = base != null &&
+                store.save(base.copy(title = title, content = content, tags = Mentions.names(Mentions.Kind.TAG, content)))
+            publish()
+            if (!saved) _problem.value = "The note couldn't be saved. Check the notes folder in Settings."
+            val result = SaveResult(if (saved) store.notes.firstOrNull { it.id == id } else null, revision)
+            launch(Dispatchers.Main) { onDone(result) }
+        }
+    }
 
-    fun delete(note: Note) = onStore { delete(note) }
+    /** Deletes the note with this ID as the store has it, so one saved a moment ago is found too. */
+    fun delete(id: UUID) = onStore { notes.firstOrNull { it.id == id }?.let { delete(it) } }
 
-    fun togglePin(note: Note) = onStore { togglePin(note) }
+    fun togglePin(id: UUID) = onStore { notes.firstOrNull { it.id == id }?.let { togglePin(it) } }
 
     fun toggle(item: AgendaItem) = onStore { toggleChecklistItem(item.noteId, item.lineIndex) }
 
     fun capture(text: String, category: CategoryType, targetName: String?, tags: List<String>) =
         onStore { createNote(content = text, category = category, targetName = targetName, tags = tags) }
-
-    /** Creates a note from what was typed in a new note and hands its ID back once it exists. */
-    fun createNote(title: String, content: String, onCreated: (UUID) -> Unit) {
-        viewModelScope.launch(io) {
-            val note = store.createNote(title = title, content = content)
-            publish()
-            launch(Dispatchers.Main) { onCreated(note.id) }
-        }
-    }
 
     fun useFolder(tree: Uri) {
         val resolver = getApplication<Application>().contentResolver
