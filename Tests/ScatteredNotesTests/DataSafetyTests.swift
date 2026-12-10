@@ -185,6 +185,39 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertTrue(reloaded.notes.allSatisfy { $0.categoryType == .inbox })
     }
 
+    // MARK: - A file without an id is the same note at every launch
+
+    @MainActor
+    func testANoteWithoutAnIDKeepsItsIdentityBetweenLaunches() throws {
+        let root = makeRoot()
+        let fm = FileManager.default
+        let journal = root.appendingPathComponent("Journal", isDirectory: true)
+        try fm.createDirectory(at: journal, withIntermediateDirectories: true)
+        try "Slept well\n".write(to: journal.appendingPathComponent("Monday.md"), atomically: true, encoding: .utf8)
+        try "Slept badly\n".write(to: journal.appendingPathComponent("Tuesday.md"), atomically: true, encoding: .utf8)
+        try "At the top\n".write(to: root.appendingPathComponent("Monday.md"), atomically: true, encoding: .utf8)
+
+        let first = makeManager(root: root)
+        let second = makeManager(root: root)
+        XCTAssertEqual(first.notes.count, 3, "three files, three notes: none hides another")
+        XCTAssertEqual(Set(first.notes.map(\.id)).count, 3)
+        for note in first.notes {
+            XCTAssertEqual(second.notes.first { $0.filePath?.lastPathComponent == note.filePath?.lastPathComponent && $0.content == note.content }?.id, note.id)
+        }
+
+        // The same folder at another place, as on another device, gives the same ids
+        let copy = makeRoot()
+        try fm.copyItem(at: root, to: copy)
+        XCTAssertEqual(Set(makeManager(root: copy).notes.map(\.id)), Set(first.notes.map(\.id)))
+
+        // Once the app saves the note, the id is in the file and moves with it
+        var monday = try XCTUnwrap(first.notes.first { $0.content.contains("Slept well") })
+        monday.content += "Woke at six\n"
+        first.save(note: monday)
+        let file = try XCTUnwrap(first.notes.first { $0.id == monday.id }?.filePath)
+        XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("id: \(monday.id.uuidString)"))
+    }
+
     // MARK: - A delete can be taken back
 
     @MainActor

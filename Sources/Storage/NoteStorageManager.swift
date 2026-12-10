@@ -352,11 +352,26 @@ public final class NoteStorageManager: ObservableObject {
             fileCache[file.path] = nil
             return nil
         }
-        let note = Note.parse(from: content, fileURL: file)
+        let note = Note.parse(from: content, fileURL: file, idWhenMissing: Self.stableID(forFile: file, in: rootURL))
         fileCache[file.path] = CachedFile(modified: modified, size: size, note: note)
         return note
     }
     
+    /// The id of a note whose file has no `id:` line, as a file made in another app has none until
+    /// this app saves it. It comes from where the file is in the notes folder, so it is the same at
+    /// every launch and on every Apple device: the note stays selected, and its date history and the
+    /// Dashboard's memory of it keep pointing at it. A random id, as before, was new at each launch.
+    nonisolated static func stableID(forFile file: URL, in root: URL) -> UUID {
+        let rootPath = root.resolvingSymlinksInPath().path
+        let path = file.resolvingSymlinksInPath().path
+        let relative = path.hasPrefix(rootPath + "/") ? String(path.dropFirst(rootPath.count + 1)) : file.lastPathComponent
+        // One spelling of accented letters, whichever one the disk or the sync service uses
+        let digest = SHA256.hash(data: Data(("note-file\n" + relative.precomposedStringWithCanonicalMapping).utf8))
+        let bytes = Array(digest)
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
     private static func isOnlyInICloud(_ file: URL) -> Bool {
         // A new URL, because a URL keeps the values it was first asked for
         let values = try? URL(fileURLWithPath: file.path).resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
@@ -1308,7 +1323,7 @@ public final class NoteStorageManager: ObservableObject {
     private func remember(fileAt url: URL, holding markdown: String) {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         guard let modified = values?.contentModificationDate, let size = values?.fileSize else { return }
-        fileCache[url.path] = CachedFile(modified: modified, size: size, note: Note.parse(from: markdown, fileURL: url))
+        fileCache[url.path] = CachedFile(modified: modified, size: size, note: Note.parse(from: markdown, fileURL: url, idWhenMissing: Self.stableID(forFile: url, in: rootURL)))
     }
 
     #if os(macOS)
