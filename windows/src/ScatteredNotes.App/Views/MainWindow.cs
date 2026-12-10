@@ -85,7 +85,7 @@ internal sealed class MainWindow : Window
         try
         {
             await Dialogs.ShowMessageAsync(IsVisible ? this : null, "Couldn't save the note",
-                $"Your text is still in the editor and will be saved again with your next change.\n\n{error.Message}");
+                $"Your text is kept, and Scattered Notes keeps trying to save it until the notes folder can be written.\n\n{error.Message}");
         }
         finally
         {

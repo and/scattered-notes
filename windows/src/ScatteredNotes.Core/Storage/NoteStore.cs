@@ -12,7 +12,8 @@ namespace ScatteredNotes.Core.Storage;
 ///
 /// Data safety rules: writes are atomic; a moved note's new file is written before the old one is removed;
 /// loading never writes a note file; files that cannot be read are left alone; a file another device or app
-/// changed is read before anything is saved over it (see <see cref="ReloadIfChanged"/>).
+/// changed is read before anything is saved over it (see <see cref="ReloadIfChanged"/>); a note that could not
+/// be written stays in <see cref="Notes"/> and is written again later (see <see cref="RetryUnsaved"/>).
 /// </summary>
 public sealed class NoteStore : IDisposable
 {
@@ -47,6 +48,22 @@ public sealed class NoteStore : IDisposable
     private sealed record CachedAgenda(string Content, DateTimeOffset UpdatedAt, List<AgendaItem> Items);
 
     private List<Note> _notes = [];
+
+    /// <summary>
+    /// Notes whose last save could not be written, by ID, each with the file path it had before that save. They
+    /// stay in <see cref="Notes"/> as edited, across reloads, until <see cref="RetryUnsaved"/> gets them on disk.
+    /// </summary>
+    private readonly Dictionary<Guid, Unsaved> _unsaved = [];
+
+    /// <param name="Base">The note as it was on disk when the save failed; null for a note that was new.</param>
+    /// <param name="ChangedElsewhere">The file was changed by another device or app while this edit waited.</param>
+    private sealed record Unsaved(Note Note, Note? Base, bool ChangedElsewhere = false);
+
+    /// <summary>How many notes are waiting to be written because their last save failed.</summary>
+    public int UnsavedCount => _unsaved.Count;
+
+    /// <summary>Whether this note's last save failed and it is still waiting to be written.</summary>
+    public bool IsUnsaved(Guid id) => _unsaved.ContainsKey(id);
 
     /// <summary>Notes, pinned first, then most recently updated.</summary>
     public IReadOnlyList<Note> Notes => _notes;
@@ -144,6 +161,16 @@ public sealed class NoteStore : IDisposable
         // Forget files that are gone, so the caches never outgrow the folder
         var loadedPaths = loaded.Select(n => n.FilePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var path in _fileCache.Keys.Where(p => !loadedPaths.Contains(p)).ToList()) Forget(path);
+        // A note still waiting to be written shows as edited, not as the older text on disk
+        foreach (var (id, waiting) in _unsaved.ToList())
+        {
+            // A version saved elsewhere since then is not saved over when the edit is written (see RetryUnsaved)
+            if (waiting.Base is { } known && loaded.FirstOrDefault(n => n.Id == id) is { } onDisk &&
+                (onDisk.Title != known.Title || onDisk.Content != known.Content))
+                _unsaved[id] = waiting with { ChangedElsewhere = true };
+            loaded.RemoveAll(n => n.Id == id);
+            loaded.Add(waiting.Note);
+        }
         var liveIds = loaded.Select(n => n.Id).ToHashSet();
         foreach (var id in _agendaCache.Keys.Where(id => !liveIds.Contains(id)).ToList()) _agendaCache.Remove(id);
         foreach (var id in _peopleCache.Keys.Where(id => !liveIds.Contains(id)).ToList()) _peopleCache.Remove(id);
@@ -339,7 +366,7 @@ public sealed class NoteStore : IDisposable
         string title, string content, CategoryType category, string? targetName, IReadOnlyList<string>? tags, out Exception? error)
     {
         var note = NewNote(title, content, category, targetName, tags);
-        return Write(note, out error) ? _notes.FirstOrDefault(n => n.Id == note.Id) ?? note : null;
+        return Write(note, out _, out error) ? _notes.FirstOrDefault(n => n.Id == note.Id) ?? note : null;
     }
 
     private static Note NewNote(string title, string content, CategoryType category, string? targetName, IReadOnlyList<string>? tags)
@@ -357,21 +384,134 @@ public sealed class NoteStore : IDisposable
         };
     }
 
-    /// <summary>Writes the note to disk and updates <see cref="Notes"/>. Returns false when the file could not be written.</summary>
+    /// <summary>
+    /// Writes the note to disk and updates <see cref="Notes"/>. Returns false when the file could not be written.
+    /// The edit is not dropped then: the note stays in <see cref="Notes"/> as edited, and
+    /// <see cref="RetryUnsaved"/> writes it later.
+    /// </summary>
     public bool Save(Note note)
     {
-        if (Write(note, out var error)) return true;
+        if (_unsaved.TryGetValue(note.Id, out var waiting) && waiting.ChangedElsewhere)
+        {
+            // The file now holds a version from elsewhere. This edit joins the waiting one, which goes beside
+            // that version as a copy (see RetryUnsaved), never over it
+            KeepUnsaved(note with { UpdatedAt = DateTimeOffset.UtcNow }, waiting.Base);
+            return false;
+        }
+        var before = _notes.FirstOrDefault(n => n.Id == note.Id);
+        if (Write(note, out var updated, out var error)) return true;
+        // Kept with the path it had, so writing it again moves or creates the file as this save would have
+        KeepUnsaved(updated with { FilePath = note.FilePath }, before);
         SaveFailed?.Invoke(this, error!);
         return false;
     }
 
-    private bool Write(Note note, out Exception? error)
+    private void KeepUnsaved(Note note, Note? before)
+    {
+        // A note already waiting keeps the version it was first typed over
+        _unsaved[note.Id] = _unsaved.TryGetValue(note.Id, out var waiting) ? waiting with { Note = note } : new Unsaved(note, before);
+        var index = _notes.FindIndex(n => n.Id == note.Id);
+        if (index >= 0) _notes[index] = note;
+        else _notes.Insert(0, note);
+        SortNotes();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Writes the notes whose save failed. Call it now and then while <see cref="UnsavedCount"/> is not zero, and
+    /// before quitting. A note whose file was changed elsewhere in the meantime is not saved over: the edit is
+    /// kept beside it as "(conflicting copy)". Returns how many are still unsaved.
+    /// </summary>
+    public int RetryUnsaved()
+    {
+        var reload = false;
+        foreach (var (note, _, changedElsewhere) in _unsaved.Values.ToList())
+        {
+            if (changedElsewhere || (note.FilePath is { } path && ChangedSinceKnown(path)))
+            {
+                if (!Write(ConflictingCopy(note), out _, out _)) continue;
+                _unsaved.Remove(note.Id);
+                reload = true;
+            }
+            else
+            {
+                Write(note, out _, out _, force: true);
+            }
+        }
+        if (reload) LoadAll();
+        return _unsaved.Count;
+    }
+
+    private static Note ConflictingCopy(Note note) =>
+        NewNote(note.DisplayTitle + " (conflicting copy)", note.Content, note.CategoryType, note.TargetName, note.Tags);
+
+    /// <summary>
+    /// Writes each unsaved note into <paramref name="directory"/>, outside the notes folder, for when the app quits
+    /// while the notes folder still cannot be written. <see cref="RecoverUnsavedCopies"/> puts them back at the
+    /// next start. Returns false when a copy could not be written either.
+    /// </summary>
+    public bool WriteUnsavedCopies(string directory)
+    {
+        try
+        {
+            if (_unsaved.Count > 0) Directory.CreateDirectory(directory);
+            foreach (var (note, _, _) in _unsaved.Values)
+                AtomicFile.WriteAllText(Path.Combine(directory, note.IdString + ".md"), NoteFormat.Serialize(note));
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Puts back the notes <see cref="WriteUnsavedCopies"/> left in <paramref name="directory"/>. A copy newer than
+    /// its note replaces the note's text; a note saved elsewhere since then is left alone and the copy is kept
+    /// beside it as "(conflicting copy)". A copy is removed only once it is safely in the notes folder. Returns
+    /// how many were put back.
+    /// </summary>
+    public int RecoverUnsavedCopies(string directory)
+    {
+        if (!Directory.Exists(directory)) return 0;
+        var recovered = 0;
+        foreach (var file in Directory.EnumerateFiles(directory, "*.md").ToList())
+        {
+            try
+            {
+                if (AtomicFile.ReadUtf8(file) is not { } raw) continue;
+                var copy = NoteFormat.Parse(raw);
+                var existing = _notes.FirstOrDefault(n => n.Id == copy.Id);
+                var written = existing switch
+                {
+                    null => Write(copy, out _, out _),
+                    _ when existing.Title == copy.Title && existing.Content == copy.Content => true,
+                    _ when existing.UpdatedAt <= copy.UpdatedAt =>
+                        Write(existing with { Title = copy.Title, Content = copy.Content, Tags = copy.Tags, CategoryType = copy.CategoryType, TargetName = copy.TargetName, IsPinned = copy.IsPinned }, out _, out _),
+                    _ => Write(ConflictingCopy(copy), out _, out _),
+                };
+                if (!written) continue;
+                File.Delete(file);
+                recovered++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Left where it is for the next start
+            }
+        }
+        return recovered;
+    }
+
+    /// <param name="updated">The note as it was, or would have been, written: with its dates and new update time.</param>
+    /// <param name="force">Write even when nothing differs from <see cref="Notes"/>, as for a note that is there but not on disk.</param>
+    private bool Write(Note note, out Note updated, out Exception? error, bool force = false)
     {
         error = null;
+        updated = note;
         var existing = _notes.FirstOrDefault(n => n.Id == note.Id);
-        if (existing is not null && existing.HasSameContent(note) && note.FilePath is not null) return true;
+        if (!force && existing is not null && existing.HasSameContent(note) && note.FilePath is not null && !_unsaved.ContainsKey(note.Id)) return true;
 
-        var updated = note with { UpdatedAt = DateTimeOffset.UtcNow, TargetName = NormalizedTarget(note) };
+        updated = note with { UpdatedAt = DateTimeOffset.UtcNow, TargetName = NormalizedTarget(note) };
         updated = updated with
         {
             Content = AgendaExtractor.ResolvingDates(updated.Content, existing?.Content, existing?.UpdatedAt, updated.UpdatedAt, _timeZone),
@@ -428,9 +568,11 @@ public sealed class NoteStore : IDisposable
             }
         }
 
-        var index = _notes.FindIndex(n => n.Id == updated.Id);
-        if (index >= 0) _notes[index] = updated;
-        else _notes.Insert(0, updated);
+        _unsaved.Remove(updated.Id);
+        var written = updated;
+        var index = _notes.FindIndex(n => n.Id == written.Id);
+        if (index >= 0) _notes[index] = written;
+        else _notes.Insert(0, written);
         SortNotes();
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
@@ -452,6 +594,7 @@ public sealed class NoteStore : IDisposable
             }
         }
         _notes.RemoveAll(n => n.Id == note.Id);
+        _unsaved.Remove(note.Id);
         _agendaCache.Remove(note.Id);
         _peopleCache.Remove(note.Id);
         Changed?.Invoke(this, EventArgs.Empty);
