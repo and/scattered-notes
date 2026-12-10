@@ -31,7 +31,7 @@ public struct MenuBarView: View {
                 Section("Recent Notes") {
                     ForEach(storageManager.notes.prefix(5)) { note in
                         Button(action: {
-                            AppRouter.showMainWindow()
+                            AppRouter.open(noteID: note.id)
                         }) {
                             HStack {
                                 Image(systemName: "doc.text")
