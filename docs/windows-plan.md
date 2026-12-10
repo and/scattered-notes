@@ -103,7 +103,12 @@ The Mac rules carry over, plus Windows behaviours:
   removed.
 - **Locked files.** OneDrive, iCloud and antivirus tools briefly lock files. Retry sharing violations with
   back-off. If the retries fail, keep the edit in memory and show a warning; never drop it.
-- **Watcher.** `FileSystemWatcher` with debounce. Skip events caused by the app's own writes.
+- **Watcher.** `FileSystemWatcher` with debounce. The app's own writes are told apart by the modification time
+  and size they left on disk, not by when they happened, so a change made elsewhere while the app saves is
+  still read.
+- **Changed elsewhere.** Before a note is saved, its file is checked against what the app last read or wrote.
+  A newer version with nothing typed here is shown at once. With unsaved typing a bar offers **Reload** or
+  **Keep Mine**, and leaving the note first keeps the typing as "<title> (conflicting copy)", as on the Mac.
 - **Quit and shutdown.** Flush pending edits on window close, app exit, and Windows shutdown or sign-out.
 - **Sync conflicts.** Each note carries its own agenda markers, so a conflict is a conflict of one note file,
   not of a file shared by every note.
