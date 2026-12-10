@@ -458,6 +458,8 @@ public final class NoteStorageManager: ObservableObject {
         tags: [String] = [],
         id: UUID = UUID()
     ) -> Note {
+        // The note carries the name its folder gets
+        let targetName = category == .inbox ? targetName : Self.projectName(targetName)
         var note = Note(
             id: id,
             title: title,
@@ -596,6 +598,10 @@ public final class NoteStorageManager: ObservableObject {
         // (see `Note.FileForm`), so what is kept in memory is what reading the file back gives.
         var note = given
         if note.content.contains("\r\n") { note.content = note.content.replacingOccurrences(of: "\r\n", with: "\n") }
+        // The note carries the name its folder gets, so it shows under that project
+        if note.categoryType != .inbox, let target = note.targetName, let name = Self.projectName(target), name != target {
+            note.targetName = name
+        }
         // If note already exists, verify something actually changed before updating timestamp and re-sorting
         if let existing = notes.first(where: { $0.id == note.id }) {
             if Self.sameNote(existing, note) {
@@ -794,9 +800,26 @@ public final class NoteStorageManager: ObservableObject {
     }
     
     // MARK: - Project / Area Management
-    public func createProject(name: String, icon: String? = nil) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    /// The name a project gets from what was typed or read from a file. A project is a folder, so its
+    /// name must be one folder name: "A/B" would make a folder inside a folder, ".." would lead out of
+    /// the notes folder, and a name starting with a dot would make a hidden folder the app never reads.
+    /// Nil when nothing usable is left.
+    public nonisolated static func projectName(_ name: String?) -> String? {
+        guard let name else { return nil }
+        let separators = CharacterSet(charactersIn: "/\\:").union(.controlCharacters).union(.newlines)
+        var cleaned = String(String.UnicodeScalarView(name.unicodeScalars.map { separators.contains($0) ? "-" : $0 }))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while cleaned.hasPrefix(".") {
+            cleaned = String(cleaned.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// Creates the project and returns the name it got (see `projectName`), or nil when the name
+    /// cannot be used
+    @discardableResult
+    public func createProject(name: String, icon: String? = nil) -> String? {
+        guard let trimmed = Self.projectName(name) else { return nil }
         let dir = projectsURL.appendingPathComponent(trimmed, isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let icon = icon, !icon.isEmpty {
@@ -806,9 +829,12 @@ public final class NoteStorageManager: ObservableObject {
             }
         }
         loadAll()
+        return trimmed
     }
     
     public func deleteProject(name: String) {
+        // A name that is not one folder name is no project; as a path it could point anywhere
+        guard Self.projectName(name) == name else { return }
         let dir = projectsURL.appendingPathComponent(name, isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path), let folder = looseFolders[name.lowercased()] {
             deleteLooseFolderNotes(folder)
@@ -1130,8 +1156,7 @@ public final class NoteStorageManager: ObservableObject {
         case .inbox:
             return inboxURL
         case .project:
-            let name = targetName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let name = name, !name.isEmpty {
+            if let name = Self.projectName(targetName) {
                 // A note moved into a loose folder's project goes into that folder, unless Projects/ has one too
                 if let folder = looseFolders[name.lowercased()], !FileManager.default.fileExists(atPath: projectsURL.appendingPathComponent(name).path) {
                     return folder
@@ -1140,8 +1165,7 @@ public final class NoteStorageManager: ObservableObject {
             }
             return projectsURL.appendingPathComponent("General", isDirectory: true)
         case .area:
-            let name = targetName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let name = name, !name.isEmpty {
+            if let name = Self.projectName(targetName) {
                 return areasURL.appendingPathComponent(name, isDirectory: true)
             }
             return areasURL.appendingPathComponent("General", isDirectory: true)

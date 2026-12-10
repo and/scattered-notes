@@ -185,6 +185,61 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertTrue(reloaded.notes.allSatisfy { $0.categoryType == .inbox })
     }
 
+    // MARK: - A project name is one folder name
+
+    func testProjectNameIsOneFolderName() {
+        XCTAssertEqual(NoteStorageManager.projectName("Website"), "Website")
+        XCTAssertEqual(NoteStorageManager.projectName("  Q4 plan  "), "Q4 plan")
+        XCTAssertEqual(NoteStorageManager.projectName("Client/Acme"), "Client-Acme")
+        XCTAssertEqual(NoteStorageManager.projectName("a:b\\c"), "a-b-c")
+        XCTAssertEqual(NoteStorageManager.projectName("../../Library"), "-..-Library")
+        XCTAssertEqual(NoteStorageManager.projectName(".hidden"), "hidden")
+        XCTAssertNil(NoteStorageManager.projectName("."))
+        XCTAssertNil(NoteStorageManager.projectName(".."))
+        XCTAssertNil(NoteStorageManager.projectName("   "))
+        XCTAssertNil(NoteStorageManager.projectName(nil))
+    }
+
+    @MainActor
+    func testAProjectNameNeverLeadsOutOfTheProjectsFolder() throws {
+        let fileManager = FileManager.default
+        let manager = makeManager(root: makeRoot())
+        let projects = manager.projectsURL.resolvingSymlinksInPath().path + "/"
+        // A folder next to the notes folder that no project name may reach
+        let outside = manager.rootURL.deletingLastPathComponent().appendingPathComponent("outside-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: outside, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: outside) }
+        try Data("keep".utf8).write(to: outside.appendingPathComponent("keep.txt"))
+        let escape = "../../" + outside.lastPathComponent
+
+        XCTAssertEqual(manager.createProject(name: "Client/Acme"), "Client-Acme")
+        XCTAssertEqual(manager.projects.map(\.name), ["Client-Acme"])
+        XCTAssertNil(manager.createProject(name: ".."))
+
+        // Deleting by a name that is a path deletes nothing
+        manager.deleteProject(name: escape)
+        manager.deleteProject(name: "..")
+        XCTAssertTrue(fileManager.fileExists(atPath: outside.appendingPathComponent("keep.txt").path))
+        XCTAssertTrue(fileManager.fileExists(atPath: manager.projectsURL.path))
+
+        // A new note, and a note whose file names such a project, stay inside Projects/
+        let made = manager.createNote(title: "Brief", content: "Scope", category: .project, targetName: escape)
+        XCTAssertTrue(try XCTUnwrap(made.filePath).resolvingSymlinksInPath().path.hasPrefix(projects))
+        try fileManager.createDirectory(at: manager.inboxURL, withIntermediateDirectories: true)
+        let file = manager.inboxURL.appendingPathComponent("Foreign.md")
+        try "---\nid: \(UUID().uuidString)\ntitle: \"Foreign\"\ntype: project\ntarget: \"\(escape)\"\n---\nFrom elsewhere\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        manager.loadAll()
+        var foreign = try XCTUnwrap(manager.notes.first { $0.title == "Foreign" })
+        foreign.content += "more"
+        manager.save(note: foreign)
+        let saved = try XCTUnwrap(manager.notes.first { $0.title == "Foreign" })
+        XCTAssertTrue(try XCTUnwrap(saved.filePath).resolvingSymlinksInPath().path.hasPrefix(projects))
+        XCTAssertEqual(saved.targetName, made.targetName)
+        XCTAssertTrue(manager.projects.contains { $0.name == saved.targetName })
+        XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: outside.path), ["keep.txt"])
+    }
+
     /// An Obsidian vault laid out as Projects/Areas/Resources has an Areas/ folder of its own
     @MainActor
     func testAVaultsOwnAreasFolderIsLeftAsItIs() throws {

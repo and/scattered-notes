@@ -199,8 +199,7 @@ public struct QuickCaptureView: View {
         }
         .sheet(isPresented: $showingNewProjectDialog) {
             NewProjectAreaSheet(type: .project) { createdName, selectedIcon in
-                storageManager.createProject(name: createdName, icon: selectedIcon)
-                pickedProject = createdName
+                pickedProject = storageManager.createProject(name: createdName, icon: selectedIcon)
             }
         }
     }

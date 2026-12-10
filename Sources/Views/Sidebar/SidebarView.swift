@@ -287,8 +287,9 @@ public struct SidebarView: View {
         }
         .sheet(isPresented: $showingNewProjectDialog) {
             NewProjectAreaSheet(type: .project) { name, icon in
-                storageManager.createProject(name: name, icon: icon)
-                selection = .project(name: name)
+                if let made = storageManager.createProject(name: name, icon: icon) {
+                    selection = .project(name: made)
+                }
             }
         }
         .alert("Delete Project?", isPresented: $showingDeleteAlert) {
