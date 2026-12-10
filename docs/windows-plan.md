@@ -103,6 +103,9 @@ The Mac rules carry over, plus Windows behaviours:
   removed.
 - **Locked files.** OneDrive, iCloud and antivirus tools briefly lock files. Retry sharing violations with
   back-off. If the retries fail, keep the edit in memory and show a warning; never drop it.
+  The note stays in the app as edited, is written again every few seconds, and the editor's status bar says
+  "Not saved yet". If the app quits before the folder can be written, the note is kept in an `Unsaved`
+  folder beside the settings and put back at the next start.
 - **Watcher.** `FileSystemWatcher` with debounce. The app's own writes are told apart by the modification time
   and size they left on disk, not by when they happened, so a change made elsewhere while the app saves is
   still read.

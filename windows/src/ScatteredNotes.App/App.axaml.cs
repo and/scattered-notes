@@ -19,6 +19,9 @@ public partial class App : Application
     private NativeMenuItem? _searchItem;
     private Updater? _updater;
     private DispatcherTimer? _updateTimer;
+    private DispatcherTimer? _unsavedTimer;
+    /// <summary>Where notes that could not be written by the time the app quits are kept until the next start; beside the settings.</summary>
+    private string _unsavedDirectory = "";
 
     public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -29,10 +32,26 @@ public partial class App : Application
             // --settings and --notes-folder point a development build at test data instead of the real notes
             var args = desktop.Args ?? [];
             string? Arg(string name) => Array.IndexOf(args, name) is var i and >= 0 && i + 1 < args.Length ? args[i + 1] : null;
-            var settings = new AppSettings(Arg("--settings") ?? AppSettings.DefaultSettingsPath, Arg("--notes-folder"));
+            var settingsPath = Arg("--settings") ?? AppSettings.DefaultSettingsPath;
+            var settings = new AppSettings(settingsPath, Arg("--notes-folder"));
             var store = new NoteStore(settings);
+            _unsavedDirectory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(settingsPath))!, "Unsaved");
+            var recovered = store.RecoverUnsavedCopies(_unsavedDirectory);
             _state = new AppState(settings, store) { ShowMainWindow = ShowMain, Quit = Quit };
             _main = new MainWindow(_state);
+            if (recovered > 0)
+            {
+                Dispatcher.UIThread.Post(() => _ = Dialogs.ShowMessageAsync(_main, "Unsaved notes are back",
+                    $"{recovered} note{(recovered == 1 ? "" : "s")} could not be saved when Scattered Notes last quit. {(recovered == 1 ? "It is" : "They are")} in your notes now."));
+            }
+
+            // A note that could not be written is tried again until it is on disk
+            _unsavedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _unsavedTimer.Tick += (_, _) =>
+            {
+                if (store.UnsavedCount > 0) store.RetryUnsaved();
+            };
+            _unsavedTimer.Start();
 
             SetUpTrayIcon();
             _hotKeys = new GlobalHotKeys();
@@ -55,7 +74,7 @@ public partial class App : Application
             // Keep the Run entry pointing at this copy of the app, which may have moved
             if (settings.StartAtLogin) StartAtLogin.Apply(true);
 
-            desktop.ShutdownRequested += (_, _) => _main.FlushEditor();
+            desktop.ShutdownRequested += (_, _) => SaveEverything();
             desktop.Exit += (_, _) =>
             {
                 _hotKeys.Dispose();
@@ -165,9 +184,27 @@ public partial class App : Application
         TrayIcon.SetIcons(this, [tray]);
     }
 
-    private void Quit()
+    /// <summary>
+    /// Writes the open note and any note still waiting to be written. What the notes folder will not take is
+    /// copied beside the settings and put back at the next start. False when even that could not be written.
+    /// </summary>
+    private bool SaveEverything()
     {
         _main?.FlushEditor();
+        if (_state is null || _state.Store.RetryUnsaved() == 0) return true;
+        return _state.Store.WriteUnsavedCopies(_unsavedDirectory);
+    }
+
+    private void Quit()
+    {
+        if (!SaveEverything() && _state is not null)
+        {
+            // Quitting now would lose the text, so the app stays open
+            var count = _state.Store.UnsavedCount;
+            _ = Dialogs.ShowMessageAsync(_main, "Couldn't save your notes",
+                $"{count} note{(count == 1 ? "" : "s")} could not be written to the notes folder or kept beside the settings, so Scattered Notes stays open. Check that the notes folder can be reached, or copy the text somewhere else, then quit again.");
+            return;
+        }
         if (_main is not null) _main.AllowClose = true;
         (ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
     }

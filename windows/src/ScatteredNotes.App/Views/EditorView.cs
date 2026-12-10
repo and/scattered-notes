@@ -581,6 +581,8 @@ internal sealed class EditorView : UserControl
     private void RefreshStatus()
     {
         _status.Children.Clear();
+        if (_state.Store.IsUnsaved(_note.Id))
+            _status.Children.Add(Ui.Row(4, Ui.Icon(Symbol.Warning, 12, "WcagOrange"), Ui.Text("Not saved yet, trying again", 12, FontWeight.SemiBold, "WcagOrange")));
         if (Checklist.Stats(_text.Text ?? "") is { } stats)
         {
             var done = stats.Completed == stats.Total;
@@ -628,7 +630,9 @@ internal sealed class EditorView : UserControl
         _saving = true;
         try
         {
-            if (_state.Store.Save(updated)) _note = CurrentNote();
+            // A note that could not be written stays in the store as edited, to be written again later
+            _state.Store.Save(updated);
+            _note = CurrentNote();
         }
         finally
         {

@@ -407,7 +407,7 @@ public class DataSafetyTests
     }
 
     [Fact]
-    public void AFailedSaveIsReportedAndLeavesTheStoreAsItWas()
+    public void AFailedSaveIsReportedAndTheNoteIsKept()
     {
         using var temp = new TempStore();
         File.WriteAllText(temp.Store.InboxPath, "in the way");
@@ -416,6 +416,9 @@ public class DataSafetyTests
 
         Assert.False(temp.Store.Save(new Note { Title = "One", Content = "text" }));
         Assert.NotNull(reported);
-        Assert.Empty(temp.Store.Notes);
+        // Nothing is on disk, and the note is not dropped: it waits to be written (see UnsavedNotesTests)
+        Assert.Empty(temp.MarkdownFiles());
+        Assert.Equal("text", temp.Store.Notes.Single().Content);
+        Assert.Equal(1, temp.Store.UnsavedCount);
     }
 }
