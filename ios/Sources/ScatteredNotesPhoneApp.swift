@@ -47,6 +47,7 @@ struct RootView: View {
                 .tabItem { Label("Settings", systemImage: "gearshape") }
                 .tag(Tab.settings)
         }
+        .saveFailureAlert()
         // A tapped morning summary opens the Dashboard
         .onReceive(NotificationCenter.default.publisher(for: NotificationRouter.openDashboard)) { _ in tab = .dashboard }
     }
