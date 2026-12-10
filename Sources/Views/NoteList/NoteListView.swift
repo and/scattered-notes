@@ -115,6 +115,8 @@ public struct NoteListView: View {
                                     .foregroundColor(.wcagSecondaryText)
                             }
                             .buttonStyle(.plain)
+                            .help("Clear Search")
+                            .accessibilityLabel("Clear Search")
                         }
                     }
                     .padding(6)
@@ -142,6 +144,7 @@ public struct NoteListView: View {
                     .menuIndicator(.hidden)
                     .frame(width: 24)
                     .help("Sort by")
+                    .accessibilityLabel("Sort by")
                     
                     Button(action: { createNewNoteInCurrentCategory() }) {
                         Image(systemName: "square.and.pencil")
@@ -150,6 +153,7 @@ public struct NoteListView: View {
                     }
                     .buttonStyle(.plain)
                     .help("New Note (⌘N)")
+                    .accessibilityLabel("New Note")
                 }
             }
             .padding(.horizontal, 12)
@@ -369,6 +373,7 @@ public struct NoteCardRow: View {
     var isHighlighted: Bool = false
     /// The pointer is over the row
     @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
     private var onAccent: Bool { isSelected && !isDimmed }
     private var secondaryColor: Color { onAccent ? .white : .wcagSecondaryText }
@@ -447,7 +452,7 @@ public struct NoteCardRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .id(layoutKey)
         .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: isHovering)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovering)
     }
 
     /// Changes whenever something that sets the row's height does, so the list measures it again

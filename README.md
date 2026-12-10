@@ -218,6 +218,7 @@ Scattered Notes collects no data. See [PRIVACY.md](PRIVACY.md).
 | `⇧ + ⌘ + D` | Insert today's date (`2026-12-10`) where the cursor is; also in the **Insert** menu and on a right-click in the text |
 | `⌥ + ⇧ + ⌘ + D` | Insert the date and time (`2026-12-10 14:05`) |
 | `⌘ + +` / `⌘ + −` / `⌘ + 0` | Make the text of notes bigger, smaller, or the usual size; also in the **View** menu and in **Settings → Text** |
+| `Space` | On the Dashboard, tick or untick the item the arrow keys are on |
 | `⌘ + Q` | Quit application |
 
 Both global shortcuts can be changed in **Settings → Global Shortcuts**.

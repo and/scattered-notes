@@ -33,6 +33,7 @@ struct SearchPaletteView: View {
                     }
                     .buttonStyle(.plain)
                     .help("Clear")
+                    .accessibilityLabel("Clear Search")
                 }
             }
             .padding(.horizontal, 16)

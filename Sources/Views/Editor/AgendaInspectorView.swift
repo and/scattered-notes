@@ -63,6 +63,7 @@ private struct InspectorRow: View {
             }
             .buttonStyle(.plain)
             .help(item.isDone ? "Mark as not done" : "Mark as done")
+            .accessibilityLabel(item.isDone ? "Mark \(item.text) as not done" : "Mark \(item.text) as done")
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.text)
