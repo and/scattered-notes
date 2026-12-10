@@ -6,8 +6,12 @@ internal static class Program
 {
     // Don't use Avalonia or anything that needs a SynchronizationContext before AppMain is called
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
+        // An update asks the downloaded exe to prove it starts on this PC before it replaces the working one.
+        // Nothing else runs: no window, no notes, no settings
+        if (Array.IndexOf(args, Platform.Updater.SelfCheckArgument) >= 0) return Platform.Updater.SelfCheckExitCode;
+
         // After an update the new exe waits for the old one to quit, which also releases the single-instance lock
         if (Array.IndexOf(args, Platform.Updater.WaitForArgument) is var i and >= 0 && i + 1 < args.Length &&
             int.TryParse(args[i + 1], out var pid))
@@ -24,7 +28,7 @@ internal static class Program
         Platform.Updater.CleanUpAfterUpdate();
 
         using var instance = SingleInstance.TryStart(args);
-        if (instance is null) return;
+        if (instance is null) return 0;
         try
         {
             BuildAvaloniaApp().StartWithClassicDesktopLifetime(args, Avalonia.Controls.ShutdownMode.OnExplicitShutdown);
@@ -35,6 +39,7 @@ internal static class Program
             WriteCrashLog(e);
             throw;
         }
+        return 0;
     }
 
     private static void WriteCrashLog(Exception error)

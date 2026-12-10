@@ -18,6 +18,13 @@ internal sealed class Updater
     /// <summary>Passed to the new exe so it waits for this copy to quit before taking over.</summary>
     public const string WaitForArgument = "--wait-for";
 
+    /// <summary>
+    /// Passed to a downloaded exe before it replaces this one: it starts, answers with
+    /// <see cref="SelfCheckExitCode"/> and quits, without opening a window or touching notes or settings.
+    /// </summary>
+    public const string SelfCheckArgument = "--self-check";
+    public const int SelfCheckExitCode = 17;
+
     private static readonly HttpClient Http = CreateClient();
     private readonly AppSettings _settings;
 
@@ -69,7 +76,8 @@ internal sealed class Updater
             return false;
         }
         var exe = Environment.ProcessPath!;
-        var download = exe + ".download";
+        // Kept as an .exe so it can be started for the check below
+        var download = DownloadPath(exe);
         var old = exe + ".old";
 
         using (var response = await Http.GetAsync(asset.DownloadUrl, HttpCompletionOption.ResponseHeadersRead))
@@ -88,10 +96,16 @@ internal sealed class Updater
             }
             await target.FlushAsync();
         }
-        if (new FileInfo(download).Length != asset.Size)
+        if (!asset.IsIntact(download))
         {
             File.Delete(download);
-            throw new IOException("The download was incomplete. Try again.");
+            throw new IOException("The download was incomplete or damaged. Try again.");
+        }
+        // The working app is replaced only by a file that is known to start on this PC
+        if (!await StartsAsync(download))
+        {
+            File.Delete(download);
+            throw new IOException("The new version did not start on this PC, so the version you have was kept. You can download it from the releases page instead.");
         }
 
         if (File.Exists(old)) File.Delete(old);
@@ -99,15 +113,45 @@ internal sealed class Updater
         try
         {
             File.Move(download, exe);
+            Process.Start(new ProcessStartInfo(exe, $"{WaitForArgument} {Environment.ProcessId}") { UseShellExecute = false })?.Dispose();
         }
-        catch
+        catch (Exception e)
         {
-            // Put the working copy back rather than leave no app at all
+            // Put the working copy back rather than leave no app, or one that will not start
+            if (File.Exists(exe)) File.Delete(exe);
             File.Move(old, exe);
-            throw;
+            if (e is not (IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)) throw;
+            throw new IOException($"The new version could not be started, so the version you have was kept. {e.Message}", e);
         }
-        Process.Start(new ProcessStartInfo(exe, $"{WaitForArgument} {Environment.ProcessId}") { UseShellExecute = false });
         return true;
+    }
+
+    private static string DownloadPath(string exe) => Path.ChangeExtension(exe, ".new.exe");
+
+    /// <summary>Whether the downloaded exe starts and answers the self-check within a minute.</summary>
+    private static async Task<bool> StartsAsync(string path)
+    {
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(path, SelfCheckArgument) { UseShellExecute = false, CreateNoWindow = true });
+            if (process is null) return false;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            try
+            {
+                await process.WaitForExitAsync(timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                process.Kill(entireProcessTree: true);
+                return false;
+            }
+            return process.ExitCode == SelfCheckExitCode;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            // Not a program Windows will run, or blocked from running
+            return false;
+        }
     }
 
     /// <summary>Removes the previous exe left by an update. Called at startup.</summary>
@@ -118,6 +162,7 @@ internal sealed class Updater
         {
             if (File.Exists(exe + ".old")) File.Delete(exe + ".old");
             if (File.Exists(exe + ".download")) File.Delete(exe + ".download");
+            if (File.Exists(DownloadPath(exe))) File.Delete(DownloadPath(exe));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -125,7 +170,19 @@ internal sealed class Updater
         }
     }
 
-    public static void OpenInBrowser(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    /// <summary>Opens a web page in the default browser. False when the system has nothing to open it with.</summary>
+    public static bool OpenInBrowser(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+            return true;
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            return false;
+        }
+    }
 
     private static bool IsWritable(string directory)
     {

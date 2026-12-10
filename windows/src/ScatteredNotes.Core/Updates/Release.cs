@@ -54,6 +54,33 @@ public sealed class Release
         [JsonPropertyName("name")] public string Name { get; set; } = "";
         [JsonPropertyName("size")] public long Size { get; set; }
         [JsonPropertyName("browser_download_url")] public string DownloadUrl { get; set; } = "";
+        /// <summary>The file's checksum as GitHub recorded it at upload, such as "sha256:ab12…". Older releases have none.</summary>
+        [JsonPropertyName("digest")] public string? Digest { get; set; }
+
+        /// <summary>The SHA-256 of the file in lowercase hex, when GitHub gave one in a form this app knows.</summary>
+        public string? Sha256
+        {
+            get
+            {
+                const string prefix = "sha256:";
+                if (Digest is null || !Digest.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return null;
+                var hex = Digest[prefix.Length..].Trim().ToLowerInvariant();
+                return hex.Length == 64 && hex.All(Uri.IsHexDigit) ? hex : null;
+            }
+        }
+
+        /// <summary>
+        /// Whether the downloaded file is the one GitHub holds: the same size, and the same SHA-256 when the
+        /// release gives one. This catches a download cut short or changed on the way. It does not prove who
+        /// published the release; that needs a signature.
+        /// </summary>
+        public bool IsIntact(string path)
+        {
+            if (new FileInfo(path).Length != Size) return false;
+            if (Sha256 is not { } expected) return true;
+            using var stream = File.OpenRead(path);
+            return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)) == expected;
+        }
     }
 
     [JsonPropertyName("tag_name")] public string TagName { get; set; } = "";
