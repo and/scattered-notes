@@ -13,9 +13,13 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.ScatteredNotes">
+        <!-- singleTask: there is one Scattered Notes window. Text shared from another app comes to it, instead
+             of a second copy of the whole app opening inside the other app with its own, separate view of the
+             notes folder -->
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
