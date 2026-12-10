@@ -36,4 +36,18 @@ public class MentionsTests
         Assert.Equal("home-office", Mentions.TagNameForArea("Home Office"));
         Assert.Equal("area-2026-goals", Mentions.TagNameForArea("2026 Goals"));
     }
+
+    [Fact]
+    public void ANotesPeopleFollowItsText()
+    {
+        var note = new Note { Content = "ask @maya about the launch" };
+        Assert.Equal(["maya"], note.People);
+        // Asked again, and after a change that leaves the text alone, the answer is the one already worked out
+        Assert.Same(note.People, note.People);
+        Assert.Same(note.People, (note with { IsPinned = true }).People);
+        // A changed text is read again
+        Assert.Equal(["maya", "ravi"], (note with { Content = "ask @maya and @ravi" }).People);
+        Assert.Empty((note with { Content = "" }).People);
+        Assert.Equal(["maya"], note.People);
+    }
 }
