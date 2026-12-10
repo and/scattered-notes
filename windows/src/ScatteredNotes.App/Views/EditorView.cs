@@ -51,6 +51,7 @@ internal sealed class EditorView : UserControl
     private readonly StackPanel _status;
     private readonly ToggleButton[] _modeButtons;
     private readonly DispatcherTimer _saveTimer;
+    private readonly DispatcherTimer _previewTimer;
     private EditorMode _mode = EditorMode.Edit;
     private readonly Border _newerVersionBar;
     /// <summary>The note as this editor last loaded or saved it: what the text here was typed over.</summary>
@@ -68,6 +69,12 @@ internal sealed class EditorView : UserControl
         _state = state;
         _note = note;
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        _previewTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        _previewTimer.Tick += (_, _) =>
+        {
+            _previewTimer.Stop();
+            if (_mode != EditorMode.Edit) _preview!.Render(_text!.Text ?? "");
+        };
         _saveTimer.Tick += (_, _) => SaveNow();
 
         _title = new TextBox
@@ -227,6 +234,7 @@ internal sealed class EditorView : UserControl
         _state.Settings.PropertyChanged += OnSettingsChanged;
         DetachedFromVisualTree += (_, _) =>
         {
+            _previewTimer.Stop();
             // Write pending edits instead of dropping them, e.g. when switching to the dashboard
             FlushPendingSave();
             _state.Store.Changed -= OnStoreChanged;
@@ -444,8 +452,16 @@ internal sealed class EditorView : UserControl
 
     /// <summary>The links column: the notes this note mentions, the notes that mention it, and notes related to it.
     /// Reads the saved text, so a new mention shows up a moment after typing stops.</summary>
-    private void RefreshLinks()
+    private int _linksRequest;
+
+    /// <summary>
+    /// Fills the links column. The links between all notes are worked out off the UI thread (see
+    /// <see cref="AppState.IndexesAsync"/>), so typing in a large collection never waits for them; the column
+    /// shows what it had until the answer is in.
+    /// </summary>
+    private async void RefreshLinks()
     {
+        var request = ++_linksRequest;
         if (!s_showLinks)
         {
             _linksPane.IsVisible = false;
@@ -453,11 +469,23 @@ internal sealed class EditorView : UserControl
             return;
         }
 
+        AppState.NoteIndexes indexes;
+        try
+        {
+            indexes = await _state.IndexesAsync();
+        }
+        catch (Exception)
+        {
+            // The column keeps what it showed; the next change asks again
+            return;
+        }
+        // Asked again since, for a newer text or another note: that answer fills the column
+        if (request != _linksRequest) return;
+
         var note = CurrentNote();
-        var notes = _state.Store.Notes;
         var byId = new Dictionary<Guid, Note>();
-        foreach (var n in notes) byId[n.Id] = n;
-        var index = new NoteLinkIndex(notes);
+        foreach (var n in indexes.Notes) byId[n.Id] = n;
+        var index = indexes.Links;
         var linked = index.LinkedNotesFrom(note.Id);
         var backlinks = index.BacklinksTo(note.Id);
         var links = index.LinksFrom(note.Id);
@@ -468,7 +496,7 @@ internal sealed class EditorView : UserControl
             .GroupBy(l => l.Target!.Value).ToDictionary(g => g.Key, g => g.First());
 
         var unresolved = links.Where(l => l.Target is null).GroupBy(l => l.Text.ToLowerInvariant()).Select(g => g.First()).ToList();
-        var similar = new RelatedIndex(notes).RelatedTo(note.Id, excluding: linked.Concat(backlinks).ToHashSet());
+        var similar = indexes.Related.RelatedTo(note.Id, excluding: linked.Concat(backlinks).ToHashSet());
         // Nothing to list: hide the whole column
         var hasContent = linked.Count > 0 || backlinks.Count > 0 || unresolved.Count > 0 || similar.Count > 0;
         _linksPane.IsVisible = hasContent;
@@ -599,7 +627,12 @@ internal sealed class EditorView : UserControl
     private void ScheduleSave()
     {
         if (_loading) return;
-        if (_mode != EditorMode.Edit) _preview.Render(_text.Text ?? "");
+        // The preview is drawn again once typing pauses, not for every key: drawing it lays out the whole note
+        if (_mode != EditorMode.Edit)
+        {
+            _previewTimer.Stop();
+            _previewTimer.Start();
+        }
         // Nothing is saved until the person picks a version
         if (_newerVersionWaiting) return;
         _saveTimer.Stop();

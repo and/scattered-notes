@@ -84,6 +84,27 @@ public sealed class AppState
         // Changes made by other apps (or the Mac app over sync) arrive on a watcher thread
         // and the folder is read off the UI thread, so a large folder or a slow drive never freezes the window
         Store.FilesChangedExternally += (_, _) => Dispatcher.UIThread.Post(() => _ = Store.LoadAllAsync());
+        Store.Changed += (_, _) => _notesVersion++;
+    }
+
+    /// <summary>The notes as they were at one moment, with what links them. Not changed once made.</summary>
+    public sealed record NoteIndexes(IReadOnlyList<Note> Notes, NoteLinkIndex Links, RelatedIndex Related);
+
+    private int _notesVersion;
+    private (int Version, Task<NoteIndexes> Indexes)? _indexes;
+
+    /// <summary>
+    /// The links between all notes and what relates them. Working these out reads every note's text, so it is
+    /// done off the UI thread, once for each state of the notes, and shared by whoever asks.
+    /// </summary>
+    public Task<NoteIndexes> IndexesAsync()
+    {
+        if (_indexes is { } made && made.Version == _notesVersion) return made.Indexes;
+        // Notes are never changed in place, so a copy of the list is a safe picture of this moment
+        var notes = Store.Notes.ToList();
+        var indexes = Task.Run(() => new NoteIndexes(notes, new NoteLinkIndex(notes), new RelatedIndex(notes)));
+        _indexes = (_notesVersion, indexes);
+        return indexes;
     }
 
     public SidebarSelection Selection

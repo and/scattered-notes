@@ -66,7 +66,14 @@ public sealed record Note
     }
 
     /// <summary>People mentioned as <c>@name</c>, in the order they first appear.</summary>
-    public IReadOnlyList<string> People => Mentions.Names(Mentions.Kind.Person, Content);
+    /// <remarks>
+    /// Worked out once for a text and kept for as long as that text is in memory: the sidebar asks every note
+    /// for its people, once for each person it lists, each time the notes change.
+    /// </remarks>
+    public IReadOnlyList<string> People => PeopleByText.GetValue(Content, static text => Mentions.Names(Mentions.Kind.Person, text));
+
+    /// <summary>By the text itself, not a copy of it: a note keeps its text object until the text changes.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, IReadOnlyList<string>> PeopleByText = new();
 
     public string DestinationDisplay => CategoryType switch
     {
