@@ -38,12 +38,41 @@ public sealed record Note
             foreach (var line in LineText.Split(Content))
             {
                 // The dates the app writes into lines are for the dashboard, not for a title
-                var trimmed = LineText.TrimWhitespace(AgendaExtractor.WithoutMarkers(line.Text));
+                var trimmed = LineText.TrimWhitespace(WithoutProjectMarks(AgendaExtractor.WithoutMarkers(line.Text)));
                 if (trimmed.StartsWith('#')) trimmed = trimmed.Trim('#', ' ');
-                if (trimmed.Length > 0) return trimmed;
+                if (trimmed.Length > 0) return Concise(trimmed);
             }
             return "Untitled Note";
         }
+    }
+
+    /// <summary><paramref name="text"/> without its <c>+project</c> marks: the project is shown on its own, so it is not part of a title.</summary>
+    public static string WithoutProjectMarks(string text)
+    {
+        var marks = Mentions.Marks(text);
+        for (var i = marks.Count - 1; i >= 0; i--)
+        {
+            if (marks[i].Kind == Mentions.Kind.Project) text = text.Remove(marks[i].Start, marks[i].End - marks[i].Start);
+        }
+        return string.Join(' ', text.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    /// <summary>A title taken from a line of text stops at the last whole word within this many characters.</summary>
+    public const int MaxTitleLength = 60;
+
+    /// <summary>
+    /// The same cut as the Mac app makes, so a long first line gives the same title on every device. Characters
+    /// are counted as a person sees them: an emoji or an accented letter is one.
+    /// </summary>
+    public static string Concise(string line)
+    {
+        if (line.Length <= MaxTitleLength) return line;
+        var starts = System.Globalization.StringInfo.ParseCombiningCharacters(line);
+        if (starts.Length <= MaxTitleLength) return line;
+        var cut = line[..starts[MaxTitleLength]];
+        var space = cut.LastIndexOf(' ');
+        // Not at a space in the first half: one very long word would leave too little
+        return space >= 0 && Array.BinarySearch(starts, space) > MaxTitleLength / 2 ? cut[..space] : cut;
     }
 
     public string PreviewExcerpt

@@ -174,6 +174,9 @@ public static class NoteFormat
                         .ToList();
                     continue;
                 }
+                // "title:" with nothing after the colon says nothing, as in the Mac app: the note is then named
+                // by its file. "title: " followed by a space, or title: "", is a title that is empty
+                if (colon + 1 == line.Length) continue;
                 if (val.Length >= 2 && val.StartsWith('"') && val.EndsWith('"'))
                     val = UnescapeYaml(val[1..^1]);
 
