@@ -76,6 +76,17 @@ class LocalFolder(private val dir: File) : NoteFolder {
     override fun delete(name: String): Boolean = File(dir, name).delete()
 }
 
+/** A picked folder the app may no longer use. Nothing can be read from it or written to it. */
+class LostFolder(override val name: String) : NoteFolder {
+    private fun lost(): Nothing = throw IOException("No permission for $name")
+    override fun folders(): List<NoteFolder> = lost()
+    override fun files(): List<FileEntry> = lost()
+    override fun folder(name: String, create: Boolean): NoteFolder? = lost()
+    override fun read(name: String): String? = null
+    override fun write(name: String, text: String) = lost()
+    override fun delete(name: String): Boolean = false
+}
+
 /** A folder reached through the Storage Access Framework, identified by its document ID within a granted tree. */
 class TreeFolder(
     private val resolver: ContentResolver,
