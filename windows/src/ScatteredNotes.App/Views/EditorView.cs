@@ -24,6 +24,10 @@ internal enum EditorMode
 /// <summary>
 /// Title, toolbar, text, Markdown preview, agenda column and status bar for one note. Edits save 0.4 s after
 /// typing stops, and pending edits are written straight away when the note changes or the app quits.
+///
+/// A version of the note saved elsewhere (another device, another app) is never saved over unseen. With nothing
+/// typed here it is shown at once. With unsaved typing a bar asks which to keep, and leaving the note before
+/// choosing keeps the typing as a note of its own, as on the Mac.
 /// </summary>
 internal sealed class EditorView : UserControl
 {
@@ -48,8 +52,14 @@ internal sealed class EditorView : UserControl
     private readonly ToggleButton[] _modeButtons;
     private readonly DispatcherTimer _saveTimer;
     private EditorMode _mode = EditorMode.Edit;
+    private readonly Border _newerVersionBar;
+    /// <summary>The note as this editor last loaded or saved it: what the text here was typed over.</summary>
     private Note _note;
     private bool _loading;
+    /// <summary>True while this editor's own save runs, so the store's change is not taken for one made elsewhere.</summary>
+    private bool _saving;
+    /// <summary>A version saved elsewhere arrived while there was unsaved typing; nothing is saved until one is picked.</summary>
+    private bool _newerVersionWaiting;
 
     public Guid NoteId => _note.Id;
 
@@ -58,7 +68,7 @@ internal sealed class EditorView : UserControl
         _state = state;
         _note = note;
         _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
-        _saveTimer.Tick += (_, _) => FlushPendingSave();
+        _saveTimer.Tick += (_, _) => SaveNow();
 
         _title = new TextBox
         {
@@ -155,7 +165,7 @@ internal sealed class EditorView : UserControl
         _preview = new MarkdownView(lineIndex =>
         {
             _text.Text = Checklist.ToggleLine(lineIndex, _text.Text ?? "");
-            FlushPendingSave();
+            SaveNow();
         });
 
         _body = new Grid();
@@ -184,9 +194,27 @@ internal sealed class EditorView : UserControl
 
         var root = new DockPanel();
         var headerBorder = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Themed(Border.BorderBrushProperty, "CardBorder");
+        var reload = new Button { Content = "Reload" };
+        ToolTip.SetTip(reload, "Show the newer version; what you typed here is dropped");
+        reload.Click += (_, _) => LoadNote(CurrentNote());
+        var keepMine = new Button { Content = "Keep Mine" };
+        ToolTip.SetTip(keepMine, "Save what you typed here over the newer version");
+        keepMine.Click += (_, _) => KeepMine();
+        var newerButtons = Ui.Row(8, reload, keepMine);
+        var newerRow = new DockPanel();
+        DockPanel.SetDock(newerButtons, Dock.Right);
+        newerRow.Children.Add(newerButtons);
+        newerRow.Children.Add(Ui.Row(8, Ui.Icon(Symbol.ArrowSync, 16, "WcagOrange"),
+            new TextBlock { Text = "This note changed on another device or in another app while you were typing.", TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }));
+        _newerVersionBar = new Border { Child = newerRow, Padding = new Thickness(16, 8), BorderThickness = new Thickness(0, 0, 0, 1), IsVisible = false }
+            .Themed(Border.BorderBrushProperty, "CardBorder").Themed(Border.BackgroundProperty, "PaneBackground");
+        Avalonia.Automation.AutomationProperties.SetLiveSetting(_newerVersionBar, Avalonia.Automation.AutomationLiveSetting.Polite);
+
         DockPanel.SetDock(headerBorder, Dock.Top);
+        DockPanel.SetDock(_newerVersionBar, Dock.Top);
         DockPanel.SetDock(statusBar, Dock.Bottom);
         root.Children.Add(headerBorder);
+        root.Children.Add(_newerVersionBar);
         root.Children.Add(statusBar);
         root.Children.Add(columns);
         Content = root;
@@ -256,6 +284,8 @@ internal sealed class EditorView : UserControl
     private void LoadNote(Note note)
     {
         _loading = true;
+        _saveTimer.Stop();
+        SetNewerVersionWaiting(false);
         _note = note;
         _title.Text = note.Title;
         // Keep the note's own line endings: Enter in a Windows TextBox would otherwise insert "\r\n"
@@ -272,17 +302,24 @@ internal sealed class EditorView : UserControl
     {
         var current = _state.Store.Notes.FirstOrDefault(n => n.Id == _note.Id);
         if (current is null) return;
-        var changedOnDisk = current.Content != _note.Content || current.Title != _note.Title;
-        // Take changes made elsewhere (another app, sync) only when there are no unsaved edits here
-        if (changedOnDisk && !_saveTimer.IsEnabled && (current.Content != _text.Text || current.Title != _title.Text))
+        var textChanged = current.Content != _note.Content || current.Title != _note.Title;
+        if (textChanged && !_saving && HasUnsavedEdits)
         {
-            // The app may have written date markers into the text being typed; the caret stays in the same words
+            // Saved elsewhere while something typed here is not saved yet: neither is dropped unseen
+            _saveTimer.Stop();
+            SetNewerVersionWaiting(true);
+            return;
+        }
+        if (textChanged && (current.Content != _text.Text || current.Title != _title.Text))
+        {
+            // A version saved elsewhere with nothing typed here, or this editor's own save, which may have
+            // written date markers into the text being typed; the caret stays in the same words
             var caret = _text.CaretIndex;
             var before = _text.Text ?? "";
             LoadNote(current);
             _text.CaretIndex = Math.Min(AgendaExtractor.MappedOffset(caret, before, _text.Text ?? ""), _text.Text?.Length ?? 0);
         }
-        else
+        else if (!_newerVersionWaiting)
         {
             _note = current;
             RefreshChrome();
@@ -291,6 +328,38 @@ internal sealed class EditorView : UserControl
             RefreshStatus();
         }
         if (_mode != EditorMode.Edit) _preview.Render(_text.Text ?? "");
+    }
+
+    /// <summary>Whether the title or text here differs from the note as last loaded or saved.</summary>
+    private bool HasUnsavedEdits => _saveTimer.IsEnabled || (_text.Text ?? "") != _note.Content || (_title.Text ?? "") != _note.Title;
+
+    private void SetNewerVersionWaiting(bool waiting)
+    {
+        _newerVersionWaiting = waiting;
+        _newerVersionBar.IsVisible = waiting;
+    }
+
+    /// <summary>Takes the newer version as the base, so the save replaces it with the typing here.</summary>
+    private void KeepMine()
+    {
+        SetNewerVersionWaiting(false);
+        _note = CurrentNote();
+        SaveNow();
+    }
+
+    /// <summary>
+    /// Leaving a note whose newer version is still waiting: the newer version stays in the note, and what was
+    /// typed here is saved beside it as a copy in the same place, so nothing is lost.
+    /// </summary>
+    private void KeepTypingAsCopy()
+    {
+        var title = _title.Text ?? "";
+        var content = _text.Text ?? "";
+        var current = CurrentNote();
+        LoadNote(current);
+        if (title == current.Title && content == current.Content) return;
+        var name = title.Trim().Length > 0 ? title.Trim() : new Note { Content = content }.DisplayTitle;
+        _state.Store.CreateNote(name + " (conflicting copy)", content, current.CategoryType, current.TargetName, Mentions.Names(Mentions.Kind.Tag, content));
     }
 
     private void OnSettingsChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -367,7 +436,7 @@ internal sealed class EditorView : UserControl
             {
                 // Edit the live text so the toggle is not overwritten by the next autosave
                 _text.Text = Checklist.ToggleLine(item.LineIndex, _text.Text ?? "");
-                FlushPendingSave();
+                SaveNow();
             }, details: details));
         }
     }
@@ -486,12 +555,14 @@ internal sealed class EditorView : UserControl
     /// <summary>Writes <c>[[Title]]</c> over the mention, in the text as it is now.</summary>
     private void MakeLink(Note target, NoteLink link)
     {
-        FlushPendingSave();
+        SaveNow();
+        // Nothing is written into a note whose newer version is still waiting
+        if (_newerVersionWaiting) return;
         var current = CurrentNote();
         // The saved text is what the link was found in, so its place in the text is right
         if (NoteLinkIndex.MakingExplicit(link, target.DisplayTitle, current.Content) is not { } changed) return;
         _text.Text = changed;
-        FlushPendingSave();
+        SaveNow();
     }
 
     private static string? DueLabel(DateOnly? date, DateOnly today)
@@ -526,21 +597,43 @@ internal sealed class EditorView : UserControl
     private void ScheduleSave()
     {
         if (_loading) return;
+        if (_mode != EditorMode.Edit) _preview.Render(_text.Text ?? "");
+        // Nothing is saved until the person picks a version
+        if (_newerVersionWaiting) return;
         _saveTimer.Stop();
         _saveTimer.Start();
-        if (_mode != EditorMode.Edit) _preview.Render(_text.Text ?? "");
     }
 
+    /// <summary>Writes what was typed before the note is left: on switching notes, hiding the window or quitting.</summary>
     public void FlushPendingSave()
     {
+        if (_newerVersionWaiting) KeepTypingAsCopy();
+        else SaveNow();
+    }
+
+    private void SaveNow()
+    {
         _saveTimer.Stop();
-        var current = CurrentNote();
+        if (_newerVersionWaiting) return;
         var title = _title.Text ?? "";
         var content = _text.Text ?? "";
-        if (title == current.Title && content == current.Content) return;
+        if (title == _note.Title && content == _note.Content) return;
 
-        var updated = current with { Title = title, Content = content, Tags = Mentions.Names(Mentions.Kind.Tag, content) };
-        if (_state.Store.Save(updated)) _note = CurrentNote();
+        // Read a version saved elsewhere that no folder event has brought in yet, so it is not saved over.
+        // When there is one, the store's change puts it in waiting (see OnStoreChanged)
+        _state.Store.ReloadIfChanged(_note.Id);
+        if (_newerVersionWaiting) return;
+
+        var updated = CurrentNote() with { Title = title, Content = content, Tags = Mentions.Names(Mentions.Kind.Tag, content) };
+        _saving = true;
+        try
+        {
+            if (_state.Store.Save(updated)) _note = CurrentNote();
+        }
+        finally
+        {
+            _saving = false;
+        }
     }
 
     private void OnFocusRequested(EditorFocusRequest request)

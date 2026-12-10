@@ -126,11 +126,12 @@ public static class NoteFormat
 
     /// <summary>
     /// Parses a note file. Dates missing from the frontmatter come from the file's timestamps when
-    /// <paramref name="filePath"/> is given.
+    /// <paramref name="filePath"/> is given. A file without an ID of its own gets <paramref name="knownId"/>,
+    /// the ID it had when it was last read, or else a new one.
     /// </summary>
-    public static Note Parse(string raw, string? filePath = null)
+    public static Note Parse(string raw, string? filePath = null, Guid? knownId = null)
     {
-        var id = Guid.NewGuid();
+        var id = knownId ?? Guid.NewGuid();
         var title = "";
         var hasTitle = false;
         var category = CategoryType.Inbox;

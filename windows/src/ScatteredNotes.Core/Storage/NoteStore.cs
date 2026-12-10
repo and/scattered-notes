@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Text.Json;
 using ScatteredNotes.Core.Agenda;
@@ -10,7 +11,8 @@ namespace ScatteredNotes.Core.Storage;
 /// raise <see cref="FilesChangedExternally"/>, and the app reloads on its own thread.
 ///
 /// Data safety rules: writes are atomic; a moved note's new file is written before the old one is removed;
-/// loading never writes a note file; files that cannot be read are left alone.
+/// loading never writes a note file; files that cannot be read are left alone; a file another device or app
+/// changed is read before anything is saved over it (see <see cref="ReloadIfChanged"/>).
 /// </summary>
 public sealed class NoteStore : IDisposable
 {
@@ -21,7 +23,8 @@ public sealed class NoteStore : IDisposable
     private readonly TimeZoneInfo _timeZone;
     private FileSystemWatcher? _watcher;
     private Timer? _debounce;
-    private long _ignoreEventsUntil;
+    /// <summary>Paths the watcher reported since the last reload, checked against <see cref="_knownFiles"/> once the events settle.</summary>
+    private readonly ConcurrentDictionary<string, byte> _reportedPaths = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// Parsed notes by file path, reused by <see cref="LoadAll"/> while a file's modification time and size are
@@ -29,6 +32,12 @@ public sealed class NoteStore : IDisposable
     /// </summary>
     private readonly Dictionary<string, CachedFile> _fileCache = new(StringComparer.OrdinalIgnoreCase);
     private sealed record CachedFile(DateTime Modified, long Size, Note Note);
+
+    /// <summary>
+    /// The modification time and size of each note file as the app last read or wrote it. The watcher thread
+    /// reads this to tell the app's own writes from changes made elsewhere, so it is safe to use from any thread.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (DateTime Modified, long Size)> _knownFiles = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Agenda items per note, valid while the note's text and update time are unchanged, because the update time decides what relative words without a <c>📅</c> marker resolve to.</summary>
     private readonly Dictionary<Guid, CachedAgenda> _agendaCache = [];
@@ -134,7 +143,7 @@ public sealed class NoteStore : IDisposable
 
         // Forget files that are gone, so the caches never outgrow the folder
         var loadedPaths = loaded.Select(n => n.FilePath!).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in _fileCache.Keys.Where(p => !loadedPaths.Contains(p)).ToList()) _fileCache.Remove(path);
+        foreach (var path in _fileCache.Keys.Where(p => !loadedPaths.Contains(p)).ToList()) Forget(path);
         var liveIds = loaded.Select(n => n.Id).ToHashSet();
         foreach (var id in _agendaCache.Keys.Where(id => !liveIds.Contains(id)).ToList()) _agendaCache.Remove(id);
         foreach (var id in _peopleCache.Keys.Where(id => !liveIds.Contains(id)).ToList()) _peopleCache.Remove(id);
@@ -165,7 +174,6 @@ public sealed class NoteStore : IDisposable
         }
 
         if (!Directory.Exists(AreasPath)) return;
-        IgnoreOwnEvents();
         foreach (var dir in Directory.EnumerateDirectories(AreasPath))
         {
             var files = Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName).ToList();
@@ -244,6 +252,9 @@ public sealed class NoteStore : IDisposable
         {
             return null;
         }
+        // A file without an ID of its own (one written by Obsidian, say) keeps the ID it was given when first
+        // read, so a note open in the editor is still the same note after another app changes its file
+        var knownId = _fileCache.TryGetValue(file, out var before) ? before.Note.Id : (Guid?)null;
 
         string? raw;
         try
@@ -252,13 +263,57 @@ public sealed class NoteStore : IDisposable
         }
         catch (IOException)
         {
-            _fileCache.Remove(file);
+            Forget(file);
             return null;
         }
         if (raw is null) return null;
-        var note = NoteFormat.Parse(raw, file);
-        _fileCache[file] = new CachedFile(info.LastWriteTimeUtc, info.Length, note);
+        var note = NoteFormat.Parse(raw, file, knownId);
+        Remember(file, info.LastWriteTimeUtc, info.Length, note);
         return note;
+    }
+
+    private void Remember(string file, DateTime modified, long size, Note note)
+    {
+        _fileCache[file] = new CachedFile(modified, size, note);
+        _knownFiles[file] = (modified, size);
+    }
+
+    private void Forget(string file)
+    {
+        _fileCache.Remove(file);
+        _knownFiles.TryRemove(file, out _);
+    }
+
+    /// <summary>
+    /// Whether a note file is no longer as the app last read or wrote it: changed, removed, or new. Safe to call
+    /// from any thread.
+    /// </summary>
+    private bool ChangedSinceKnown(string file)
+    {
+        var known = _knownFiles.TryGetValue(file, out var stamp);
+        try
+        {
+            var info = new FileInfo(file);
+            if (!info.Exists) return known;
+            return !known || stamp.Modified != info.LastWriteTimeUtc || stamp.Size != info.Length;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Reads the folder again when the file of note <paramref name="id"/> changed on disk since it was last read,
+    /// e.g. when another device saved it and the watcher did not report it. Call it before saving a change to a
+    /// note, so a version that has not been seen is never saved over. Costs one file lookup when nothing changed.
+    /// Returns whether it reloaded.
+    /// </summary>
+    public bool ReloadIfChanged(Guid id)
+    {
+        if (_notes.FirstOrDefault(n => n.Id == id)?.FilePath is not { } path || !ChangedSinceKnown(path)) return false;
+        LoadAll();
+        return true;
     }
 
     // MARK: Notes
@@ -313,11 +368,13 @@ public sealed class NoteStore : IDisposable
             updated = updated with { FilePath = filePath };
         }
 
-        IgnoreOwnEvents();
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-            AtomicFile.WriteAllText(filePath, NoteFormat.Serialize(updated));
+            var text = NoteFormat.Serialize(updated);
+            AtomicFile.WriteAllText(filePath, text);
+            // The file as written is what is known of it now, so a later change is recognised as coming from elsewhere
+            RememberWritten(filePath, text);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -330,6 +387,7 @@ public sealed class NoteStore : IDisposable
             try
             {
                 AtomicFile.WithRetry(() => File.Delete(stale));
+                Forget(stale);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -347,12 +405,12 @@ public sealed class NoteStore : IDisposable
 
     public void Delete(Note note)
     {
-        IgnoreOwnEvents();
         if (note.FilePath is { } path && File.Exists(path))
         {
             try
             {
                 AtomicFile.WithRetry(() => File.Delete(path));
+                Forget(path);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
@@ -367,14 +425,48 @@ public sealed class NoteStore : IDisposable
     }
 
     public bool Move(Note note, CategoryType category, string? targetName) =>
-        Save(note with { CategoryType = category, TargetName = targetName });
+        Save(Latest(note) with { CategoryType = category, TargetName = targetName });
 
-    public bool TogglePin(Note note) => Save(note with { IsPinned = !note.IsPinned });
+    public bool TogglePin(Note note)
+    {
+        var latest = Latest(note);
+        return Save(latest with { IsPinned = !latest.IsPinned });
+    }
 
+    /// <summary>
+    /// Flips the checkbox on a line of a note. When the note's file was changed elsewhere since it was read, the
+    /// newer text is loaded and nothing is flipped: the line number came from the older text.
+    /// </summary>
     public void ToggleChecklistItem(Guid noteId, int lineIndex)
     {
-        if (_notes.FirstOrDefault(n => n.Id == noteId) is not { } note) return;
+        var seen = _notes.FirstOrDefault(n => n.Id == noteId)?.Content;
+        ReloadIfChanged(noteId);
+        if (_notes.FirstOrDefault(n => n.Id == noteId) is not { } note || note.Content != seen) return;
         Save(note with { Content = Checklist.ToggleLine(lineIndex, note.Content) });
+    }
+
+    /// <summary>
+    /// The note as it is on disk now, for a change that does not touch its text (pin, move): the copy the caller
+    /// holds may be older than a version another device saved.
+    /// </summary>
+    private Note Latest(Note note)
+    {
+        ReloadIfChanged(note.Id);
+        return _notes.FirstOrDefault(n => n.Id == note.Id) ?? note;
+    }
+
+    private void RememberWritten(string filePath, string text)
+    {
+        try
+        {
+            var info = new FileInfo(filePath);
+            Remember(filePath, info.LastWriteTimeUtc, info.Length, NoteFormat.Parse(text, filePath));
+        }
+        catch (IOException)
+        {
+            // Not known, so the next reload reads the file
+            Forget(filePath);
+        }
     }
 
     // MARK: Agenda
@@ -421,7 +513,6 @@ public sealed class NoteStore : IDisposable
     /// </summary>
     private void DeleteLooseFolderNotes(string dir)
     {
-        IgnoreOwnEvents();
         foreach (var file in Directory.EnumerateFiles(dir, "*.md").Where(f => !IsHidden(f)).ToList())
             AtomicFile.WithRetry(() => File.Delete(file));
         if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
@@ -442,7 +533,6 @@ public sealed class NoteStore : IDisposable
 
     private void DeleteFolder(string dir)
     {
-        IgnoreOwnEvents();
         if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         LoadAll();
     }
@@ -467,7 +557,6 @@ public sealed class NoteStore : IDisposable
             throw new RelocationException("The new folder can't be inside a folder that currently holds your notes.");
 
         StopWatching();
-        IgnoreOwnEvents();
         var moved = 0;
         foreach (var source in sources)
         {
@@ -551,7 +640,7 @@ public sealed class NoteStore : IDisposable
         _watcher.Created += OnFileEvent;
         _watcher.Deleted += OnFileEvent;
         _watcher.Renamed += OnFileEvent;
-        _debounce = new Timer(_ => FilesChangedExternally?.Invoke(this, EventArgs.Empty));
+        _debounce = new Timer(_ => ReportChanges());
         _watcher.EnableRaisingEvents = true;
     }
 
@@ -561,21 +650,49 @@ public sealed class NoteStore : IDisposable
         _watcher = null;
         _debounce?.Dispose();
         _debounce = null;
+        _reportedPaths.Clear();
     }
 
     private void OnFileEvent(object sender, FileSystemEventArgs e)
     {
-        if (Environment.TickCount64 < Interlocked.Read(ref _ignoreEventsUntil)) return;
         var name = Path.GetFileName(e.FullPath);
         // Temporary files from atomic writes are the app's own
         if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
         // Hidden folders such as .obsidian and .git change often and hold no notes
         var relative = Path.GetRelativePath(RootPath, e.FullPath);
         if (relative.Split(Path.DirectorySeparatorChar).Any(part => part.StartsWith('.') && part is not "." and not "..")) return;
-        _debounce?.Change(TimeSpan.FromMilliseconds(400), Timeout.InfiniteTimeSpan);
+        _reportedPaths[e.FullPath] = 0;
+        // A note renamed or moved elsewhere is gone from its old path
+        if (e is RenamedEventArgs renamed) _reportedPaths[renamed.OldFullPath] = 0;
+        try
+        {
+            _debounce?.Change(TimeSpan.FromMilliseconds(400), Timeout.InfiniteTimeSpan);
+        }
+        catch (ObjectDisposedException)
+        {
+            // The watcher was stopped while this event was on its way
+        }
     }
 
-    private void IgnoreOwnEvents() => Interlocked.Exchange(ref _ignoreEventsUntil, Environment.TickCount64 + 800);
+    /// <summary>
+    /// Runs once the events settle. The app's own writes are told apart by what they left on disk, not by when
+    /// they happened: a change made elsewhere while the app was saving is still reported.
+    /// </summary>
+    private void ReportChanges()
+    {
+        var paths = _reportedPaths.Keys.ToList();
+        foreach (var path in paths) _reportedPaths.TryRemove(path, out _);
+        if (paths.Any(IsOutsideChange)) FilesChangedExternally?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Whether a path the watcher reported differs from what the app itself last read or wrote there.</summary>
+    internal bool IsOutsideChange(string path)
+    {
+        if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path)) return ChangedSinceKnown(path);
+        // A folder that was made, renamed or removed changes the projects. Other files (pictures, say) only
+        // matter when they go, because what went may have been a folder
+        return Directory.Exists(path) || !File.Exists(path);
+    }
 
     // MARK: Helpers
 
