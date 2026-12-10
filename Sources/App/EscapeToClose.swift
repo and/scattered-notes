@@ -10,6 +10,8 @@ extension Notification.Name {
 /// - Settings and Quick Capture: closes them
 ///
 /// Left alone so Esc keeps its normal job there:
+/// - a search field, where Esc first clears the search and leaves the field
+/// - a floating note and the update window, which have nothing to step back to
 /// - sheets and popovers, which dismiss themselves
 /// - a text field mid-composition (accents, IME), where Esc cancels the composition
 /// - while a shortcut is being recorded in Settings
@@ -18,6 +20,8 @@ enum EscapeToClose {
     private static var monitor: Any?
     /// Set by the shortcut recorder while it is waiting for a key press
     static var isRecordingShortcut = false
+    /// Set by a search field of the main window while it has the cursor
+    static var searchFieldHasFocus = false
 
     static func install() {
         guard monitor == nil else { return }
@@ -47,9 +51,14 @@ enum EscapeToClose {
         }
         // The menu bar popover and other system owned windows manage their own Esc
         guard window.canBecomeMain || window.isKeyWindow, window.styleMask.contains(.titled) else { return false }
+        // Not the main window: Esc there must not send the main window to the Dashboard or hide anything
+        if window is FloatingNotePanel || UpdateWindow.isShown(in: window) { return false }
 
         if isSettingsWindow(window) {
             window.performClose(nil)
+        } else if searchFieldHasFocus, (window.firstResponder as? NSTextView)?.isFieldEditor == true {
+            // The field clears itself and gives up the cursor; the next Esc steps out of the window
+            return false
         } else {
             NotificationCenter.default.post(name: .escapeInMainWindow, object: window)
         }

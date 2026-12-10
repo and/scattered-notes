@@ -99,6 +99,9 @@ public struct NoteListView: View {
                         TextField("Search notes or #tags...", text: $searchText)
                             .onSubmit { openFirstMatch() }
                             .focused($searchFocused)
+                            // Esc clears the search and goes back to the list; only the next Esc leaves the window
+                            .onExitCommand { searchText = ""; searchFocused = false; listFocused = true }
+                            .onChange(of: searchFocused) { _, focused in EscapeToClose.searchFieldHasFocus = focused }
                             .onKeyPress(.downArrow) {
                                 // Back into the list: the dashboard row when there is one, else the first note
                                 listFocused = true
