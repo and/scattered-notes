@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 @testable import ScatteredNotes
 
 /// The folder watcher must notice edits inside subfolders (synced from another device), reloads must
@@ -143,5 +144,43 @@ final class WatcherAndCacheTests: XCTestCase {
         manager.delete(note: other)
         XCTAssertFalse(manager.agendaItems.contains { $0.text == "second note" })
         XCTAssertEqual(manager.agendaItems(for: try XCTUnwrap(manager.notes.first)).count, 3)
+    }
+
+    // MARK: - The notes are published only when they change
+
+    @MainActor
+    func testASaveSetsTheNotesOnceAndAReloadThatFindsNothingNewNotAtAll() throws {
+        // The folder under the name a listing gives its files, as a real notes folder has
+        let temporary = makeRoot()
+        let root = temporary.path.hasPrefix("/var/") ? URL(fileURLWithPath: "/private" + temporary.path, isDirectory: true) : temporary
+        let manager = makeManager(root: root)
+        manager.createProject(name: "Website")
+        let first = manager.createNote(title: "First", content: "one")
+        manager.createNote(title: "Second", content: "two", category: .project, targetName: "Website")
+
+        var notesSet = 0
+        var projectsSet = 0
+        var kept: Set<AnyCancellable> = []
+        manager.$notes.dropFirst().sink { _ in notesSet += 1 }.store(in: &kept)
+        manager.$projects.dropFirst().sink { _ in projectsSet += 1 }.store(in: &kept)
+
+        var edited = first
+        edited.content = "one, and more"
+        manager.save(note: edited)
+        XCTAssertEqual(notesSet, 1, "one save, one change to draw")
+
+        manager.loadAll()
+        manager.loadAll()
+        XCTAssertEqual(notesSet, 1, "nothing new on disk, nothing to draw")
+        XCTAssertEqual(projectsSet, 0)
+
+        // A change from elsewhere still comes in
+        let file = try XCTUnwrap(manager.notes.first { $0.id == first.id }?.filePath)
+        try String(contentsOf: file, encoding: .utf8).replacingOccurrences(of: "and more", with: "and much more")
+            .write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: file.path)
+        manager.loadAll()
+        XCTAssertEqual(notesSet, 2)
+        XCTAssertEqual(manager.notes.first { $0.id == first.id }?.content, "one, and much more")
     }
 }
