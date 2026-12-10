@@ -354,4 +354,27 @@ class SearchAndFileNameTests {
         val saved = NoteFormat.serialize(NoteFormat.parse("# Agenda\nbudget", "Inbox/Meeting notes.md"))
         assertTrue(saved, saved.contains("title: \"Meeting notes\""))
     }
+
+    @Test
+    fun aFileWithAByteOrderMarkIsReadAndWrittenBackWithIt() {
+        val file = "\uFEFF---\nid: 7C1F3A52-1111-4B5B-9C8E-1234567890AB\ntitle: \"bom\"\nrating: 4\n---\n\nbody"
+        val note = NoteFormat.parse(file, "Inbox/bom.md")
+        assertEquals("bom", note.title)
+        assertEquals("body", note.content)
+        assertEquals("7C1F3A52-1111-4B5B-9C8E-1234567890AB", note.idString)
+        assertTrue(note.fileForm.byteOrderMark)
+
+        val saved = NoteFormat.serialize(note.copy(content = "body, edited"))
+        assertTrue("the mark is still first", saved.startsWith("\uFEFF---\n"))
+        assertEquals("one frontmatter block", 3, saved.split("---\n").size)
+        assertTrue(saved.contains("rating: 4"))
+        assertEquals(note.copy(content = "body, edited"), NoteFormat.parse(saved, "Inbox/bom.md").copy(updatedAt = note.updatedAt, createdAt = note.createdAt))
+
+        // A file without frontmatter keeps its mark too, and the mark is not part of its text
+        val plain = NoteFormat.parse("\uFEFFjust text", "Inbox/plain.md")
+        assertEquals("just text", plain.content)
+        assertTrue(NoteFormat.serialize(plain).startsWith("\uFEFF---\n"))
+        assertFalse(NoteFormat.parse("just text").fileForm.byteOrderMark)
+        assertFalse(NoteFormat.serialize(NoteFormat.parse("just text")).startsWith("\uFEFF"))
+    }
 }

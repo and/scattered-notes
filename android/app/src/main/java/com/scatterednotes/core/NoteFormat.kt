@@ -42,7 +42,8 @@ object NoteFormat {
         if (note.tags.isNotEmpty()) fm.append("tags: [").append(note.tags.joinToString(", ") { "\"$it\"" }).append("]\n")
         if (note.extraFrontmatter.isNotEmpty()) fm.append(note.extraFrontmatter).append('\n')
         fm.append("---\n\n")
-        return fm.toString() + note.content
+        val text = fm.toString() + note.content
+        return if (note.fileForm.byteOrderMark) "\uFEFF" + text else text
     }
 
     /**
@@ -111,7 +112,11 @@ object NoteFormat {
      * A file with no ID of its own, such as an Obsidian note, gets [knownId] when the file was read before,
      * so it stays the same note when another app changes it.
      */
-    fun parse(raw: String, filePath: String? = null, fileModified: Instant? = null, knownId: UUID? = null): Note {
+    fun parse(fileText: String, filePath: String? = null, fileModified: Instant? = null, knownId: UUID? = null): Note {
+        // See FileForm: the mark is taken off here and put back on saving. With the mark left on, the file
+        // would not start with "---" and its frontmatter would be read as text
+        val byteOrderMark = fileText.startsWith('\uFEFF')
+        val raw = if (byteOrderMark) fileText.substring(1) else fileText
         var id = knownId ?: UUID.randomUUID()
         var title = ""
         var hasTitle = false
@@ -189,6 +194,7 @@ object NoteFormat {
             filePath = filePath,
             isPinned = pinned,
             extraFrontmatter = extra.joinToString("\n"),
+            fileForm = FileForm(byteOrderMark),
         )
         // A note without a title of its own, as Obsidian writes them, is named by its file, as in Obsidian
         // and in the Mac app. Saving it then writes that name as its title, not its first line

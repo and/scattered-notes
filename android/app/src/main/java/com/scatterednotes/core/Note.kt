@@ -13,6 +13,13 @@ enum class CategoryType(val rawValue: String, val displayName: String) {
     }
 }
 
+/**
+ * How a note's file is written: with a byte-order mark at its start, as some Windows editors write them.
+ * Reading takes the mark off, so the frontmatter is found; saving puts it back, so the file stays the way
+ * the app that made it wrote it. The Mac app's `FileForm` does the same.
+ */
+data class FileForm(val byteOrderMark: Boolean = false)
+
 /** A project or area folder. */
 data class ProjectArea(val name: String, val type: CategoryType)
 
@@ -33,6 +40,8 @@ data class Note(
     val isPinned: Boolean = false,
     /** Frontmatter lines the app does not use, e.g. Obsidian properties, kept as written and saved back unchanged. */
     val extraFrontmatter: String = "",
+    /** How the note's file is written, which is not part of what the note says; see [FileForm] */
+    val fileForm: FileForm = FileForm(),
 ) {
     /** The ID as the Mac app writes it: an uppercase UUID. */
     val idString: String get() = formatId(id)
