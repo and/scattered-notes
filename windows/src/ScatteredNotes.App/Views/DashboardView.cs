@@ -67,7 +67,8 @@ internal sealed class DashboardView : UserControl
 
         if (dashboard.Overdue.Count > 0)
             _panel.Children.Add(Section("Overdue", Symbol.ErrorCircle, "WcagOrange",
-                dashboard.Overdue.Select(i => Row(i, byId, Dashboard.DayLabel(i.Date!.Value, today)))));
+                dashboard.Overdue.Select(i => Row(i, byId, Dashboard.DayLabel(i.Date!.Value, today)))
+                    .Concat(dashboard.EarlierRepeats.Select(e => EarlierRepeatsRow(e.Note, e.Text, e.Count)))));
 
         var todayRows = dashboard.DueToday.Count == 0
             ? [new TextBlock { Text = "Nothing planned for today.", Margin = new Thickness(10, 8), Classes = { "WcagSecondaryText" } }]
@@ -138,7 +139,7 @@ internal sealed class DashboardView : UserControl
                 _state.OpenNote(note);
                 break;
             case Key.Space when index >= 0:
-                _state.Store.ToggleChecklistItem(_rows[index].Item.NoteId, _rows[index].Item.LineIndex);
+                Toggle(_rows[index].Item);
                 break;
             default:
                 return;
@@ -237,13 +238,32 @@ internal sealed class DashboardView : UserControl
         return section;
     }
 
+    /// <summary>A repeating to-do is ticked for the day its row stands for.</summary>
+    private void Toggle(AgendaItem item) =>
+        _state.Store.ToggleChecklistItem(item.NoteId, item.LineIndex, item.Recurrence is not null && !item.IsDone ? item.Date : null);
+
+    /// <summary>The older missed days of a repeating to-do, as one line that opens its note.</summary>
+    private Control EarlierRepeatsRow(Note note, string text, int count)
+    {
+        var button = new Button
+        {
+            Classes = { "link" },
+            Margin = new Thickness(10, 2),
+            Content = Ui.Row(6, Ui.Icon(Symbol.ArrowRepeatAll, 12, "WcagSecondaryText"),
+                new TextBlock { Text = $"{count} earlier day{(count == 1 ? "" : "s")} of \"{text}\"", FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Classes = { "WcagSecondaryText" } }),
+        };
+        ToolTip.SetTip(button, "Open the note. Change the first day on the to-do to drop the old days.");
+        button.Click += (_, _) => _state.OpenNote(note);
+        return button;
+    }
+
     private static Control GroupLabel(string text) =>
         new TextBlock { Text = text, FontSize = 12, FontWeight = FontWeight.SemiBold, Margin = new Thickness(10, 10, 0, 2), Classes = { "WcagSecondaryText" } };
 
     private Control Row(AgendaItem item, Dictionary<Guid, Note> notes, string? dateLabel, bool showNote = true)
     {
         var row = AgendaRow.Build(item,
-            () => _state.Store.ToggleChecklistItem(item.NoteId, item.LineIndex),
+            () => Toggle(item),
             dateLabel,
             showNote ? notes.GetValueOrDefault(item.NoteId) : null,
             note => _state.OpenNote(note),

@@ -45,7 +45,8 @@ public sealed class NoteStore : IDisposable
     /// <summary>The <c>@people</c> of each note, valid while its text is unchanged, so the sidebar does not rescan every note on each save.</summary>
     private readonly Dictionary<Guid, (string Content, IReadOnlyList<string> Names)> _peopleCache = [];
 
-    private sealed record CachedAgenda(string Content, DateTimeOffset UpdatedAt, List<AgendaItem> Items);
+    /// <param name="Day">The day the items were worked out on: a repeating to-do has other items the next day.</param>
+    private sealed record CachedAgenda(string Content, DateTimeOffset UpdatedAt, DateOnly Day, List<AgendaItem> Items);
 
     private List<Note> _notes = [];
 
@@ -669,13 +670,14 @@ public sealed class NoteStore : IDisposable
     /// <summary>
     /// Flips the checkbox on a line of a note. When the note's file was changed elsewhere since it was read, the
     /// newer text is loaded and nothing is flipped: the line number came from the older text.
+    /// <paramref name="occurrence"/> is the day to tick of a repeating to-do.
     /// </summary>
-    public void ToggleChecklistItem(Guid noteId, int lineIndex)
+    public void ToggleChecklistItem(Guid noteId, int lineIndex, DateOnly? occurrence = null)
     {
         var seen = _notes.FirstOrDefault(n => n.Id == noteId)?.Content;
         ReloadIfChanged(noteId);
         if (_notes.FirstOrDefault(n => n.Id == noteId) is not { } note || note.Content != seen) return;
-        Save(note with { Content = Checklist.ToggleLine(lineIndex, note.Content) });
+        Save(note with { Content = Checklist.ToggleLine(lineIndex, note.Content, occurrence, AgendaExtractor.DayOf(DateTimeOffset.UtcNow, _timeZone)) });
     }
 
     /// <summary>
@@ -710,11 +712,13 @@ public sealed class NoteStore : IDisposable
     /// <summary>Checklist items and dated lines of one note, dated from when each line was written.</summary>
     public List<AgendaItem> AgendaItemsFor(Note note)
     {
+        var now = DateTimeOffset.UtcNow;
+        var today = AgendaExtractor.DayOf(now, _timeZone);
         if (_agendaCache.TryGetValue(note.Id, out var cached) && cached.UpdatedAt == note.UpdatedAt &&
-            cached.Content == note.Content)
+            cached.Content == note.Content && cached.Day == today)
             return cached.Items;
-        var items = AgendaExtractor.Items(note, _timeZone);
-        _agendaCache[note.Id] = new CachedAgenda(note.Content, note.UpdatedAt, items);
+        var items = AgendaExtractor.Items(note, _timeZone, now);
+        _agendaCache[note.Id] = new CachedAgenda(note.Content, note.UpdatedAt, today, items);
         return items;
     }
 

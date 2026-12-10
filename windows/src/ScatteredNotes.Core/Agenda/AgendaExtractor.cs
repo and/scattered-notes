@@ -14,9 +14,14 @@ public sealed record AgendaItem(
     bool IsDone,
     DateOnly? Date,
     DateOnly WrittenOn,
-    DateOnly? DoneOn)
+    DateOnly? DoneOn,
+    // The rule of a repeating to-do ("every day"), on each of its days and on the record of a ticked day
+    string? Recurrence = null)
 {
-    public string Id => $"{Note.FormatId(NoteId)}-{LineIndex}";
+    /// <summary>A repeating to-do has one item for each day, so its id holds the day.</summary>
+    public string Id => Recurrence is not null && !IsDone && Date is { } day
+        ? $"{Note.FormatId(NoteId)}-{LineIndex}-{day.DayNumber}"
+        : $"{Note.FormatId(NoteId)}-{LineIndex}";
 }
 
 /// <summary>
@@ -30,22 +35,30 @@ public sealed record AgendaItem(
 /// the note is saved (see <see cref="ResolvingDates"/>), as <c>📅 2026-10-28</c> for the day a line refers to
 /// and <c>✅ 2026-10-28</c> for the day it was ticked, the markers the Obsidian Tasks plugin uses. A line
 /// without a <c>📅</c> marker, e.g. one written in another editor, resolves against the note's last update.
+///
+/// A to-do that repeats (see <see cref="Recurrence"/>) carries its rule as <c>🔁 every day</c> and the first day
+/// still open as <c>📅</c>. It is one item for each of its days not yet ticked; a ticked day is a ticked copy
+/// of the line with that day. The Mac app reads and writes the same lines.
 /// </summary>
 public static class AgendaExtractor
 {
-    public static List<AgendaItem> Items(Note note, TimeZoneInfo? timeZone = null)
+    /// <param name="now">The moment to count a repeating to-do's days up to; the present when left out.</param>
+    public static List<AgendaItem> Items(Note note, TimeZoneInfo? timeZone = null, DateTimeOffset? now = null)
     {
         timeZone ??= TimeZoneInfo.Local;
         var reference = DayOf(note.UpdatedAt, timeZone);
+        var today = DayOf(now ?? DateTimeOffset.UtcNow, timeZone);
         var result = new List<AgendaItem>();
         DateOnly? previous = null;
 
         var lines = LineText.Split(note.Content);
         // In a log note the time at the start of a line is when it was written, not a day it plans for
         var isLog = LogNotes.IsLog(note);
+        var texts = lines.Select(l => LineText.TrimWhitespace(isLog ? LogNotes.WithoutStamp(l.Text) : l.Text)).ToList();
+        var ticked = TickedDays(texts);
         for (var index = 0; index < lines.Count; index++)
         {
-            var trimmed = LineText.TrimWhitespace(isLog ? LogNotes.WithoutStamp(lines[index].Text) : lines[index].Text);
+            var trimmed = texts[index];
             // A row of a table is data, not something planned (`| Delivery | 2026-11-19 | 0 |`)
             if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith('|')) continue;
 
@@ -54,6 +67,22 @@ public static class AgendaExtractor
             // only a checkbox puts a log line on the Dashboard
             if (isLog && checklist is null) continue;
             var marks = Markers(trimmed);
+
+            // A repeating to-do is one item for each of its days not yet ticked
+            if (checklist != true && SeriesRule(trimmed) is { } rule)
+            {
+                var series = DisplayText(trimmed);
+                if (series.Length == 0) continue;
+                var start = marks.Due ?? rule.FirstDay(reference);
+                var done = ticked.GetValueOrDefault(series) ?? [];
+                var days = rule.Days(start, today).Where(d => !done.Contains(d)).ToList();
+                if (rule.Next(today, start) is { } upcoming && !done.Contains(upcoming)) days.Add(upcoming);
+                foreach (var day in days)
+                    result.Add(new AgendaItem(note.Id, index, series, true, false, day, reference, null, rule.Text));
+                if (days.Count > 0) previous = days[0];
+                continue;
+            }
+
             // A line that is only a picture is not something to do or a plan
             var words = WithoutLinks(WithoutMarkers(trimmed));
             if (string.IsNullOrWhiteSpace(words)) continue;
@@ -68,7 +97,8 @@ public static class AgendaExtractor
             var happened = !isTodo && IsCompletedStatement(text);
 
             result.Add(new AgendaItem(note.Id, index, text, isTodo || happened, checklist ?? happened, date, reference,
-                checklist == true ? marks.Done : happened ? date : null));
+                checklist == true ? marks.Done : happened ? date : null,
+                checklist == true ? RepeatText(trimmed) : null));
         }
         return result;
     }
@@ -78,6 +108,95 @@ public static class AgendaExtractor
 
     private static readonly Regex DueMarker = new(@"\s*📅\s*(\d{4})-(\d{2})-(\d{2})");
     private static readonly Regex DoneMarker = new(@"\s*✅\s*(\d{4})-(\d{2})-(\d{2})");
+    /// <summary><c>🔁 every day</c>: the rule of a repeating to-do, up to the next marker or the end of the line.</summary>
+    private static readonly Regex RepeatMarker = new(@"\s*🔁\s*((?:(?!📅|✅|\u23F1).)*?)\s*(?=📅|✅|\u23F1|$)");
+
+    /// <summary>The words of the <c>🔁</c> marker of a line, as written.</summary>
+    public static string? RepeatText(string line)
+    {
+        if (!line.Contains("🔁", StringComparison.Ordinal) || RepeatMarker.Match(line) is not { Success: true } m) return null;
+        var words = LineText.TrimWhitespace(m.Groups[1].Value);
+        return words.Length == 0 ? null : words;
+    }
+
+    /// <summary>
+    /// The rule of a repeating to-do: the one in its <c>🔁</c> marker, or else one written in plain words on a
+    /// to-do line (an open checklist item, or a line that reads as something to do). null for any other line.
+    /// </summary>
+    public static Recurrence? SeriesRule(string trimmedLine)
+    {
+        if (RepeatText(trimmedLine) is { } words && Recurrence.Find(words) is { } marked) return marked;
+        var text = DisplayText(trimmedLine);
+        var state = Checklist.State(trimmedLine);
+        if (!(state == false || (state is null && IsPlannedAction(text)))) return null;
+        return Recurrence.Find(text);
+    }
+
+    /// <summary>
+    /// The days already ticked for each repeating to-do: ticked lines that carry a <c>🔁</c> marker and a
+    /// <c>📅</c> day, by the words of the line.
+    /// </summary>
+    private static Dictionary<string, HashSet<DateOnly>> TickedDays(IEnumerable<string> trimmedLines)
+    {
+        var result = new Dictionary<string, HashSet<DateOnly>>();
+        foreach (var line in trimmedLines)
+        {
+            if (!line.Contains("🔁", StringComparison.Ordinal) || Checklist.State(line) != true || Markers(line).Due is not { } day) continue;
+            var key = DisplayText(line);
+            if (!result.TryGetValue(key, out var days)) result[key] = days = [];
+            days.Add(day);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Ticks or unticks a repeating to-do, or null when line <paramref name="lineIndex"/> is not one (the caller
+    /// then flips the box as for any line).
+    ///
+    /// Ticking a day writes a ticked copy of the line under it:
+    /// <c>- [x] log food 🔁 every day 📅 &lt;that day&gt; ✅ &lt;today&gt;</c>, the shape the Obsidian Tasks plugin
+    /// and the Mac app write. When the day is the oldest one still open, the first day on the open line moves to
+    /// the next day. <paramref name="occurrence"/> is the day to tick; without it, today is ticked, or else the
+    /// oldest open day. Unticking a ticked copy removes the copy, so the day is open again.
+    /// </summary>
+    public static string? TogglingRepeating(int lineIndex, string content, DateOnly? occurrence, DateOnly today)
+    {
+        var lines = LineText.Split(content);
+        if (lineIndex < 0 || lineIndex >= lines.Count) return null;
+        var line = lines[lineIndex].Text;
+        var trimmed = LineText.TrimWhitespace(line);
+        if (Checklist.State(trimmed) == true)
+        {
+            if (RepeatText(trimmed) is null) return null;
+            var removed = lines[lineIndex];
+            lines.RemoveAt(lineIndex);
+            // The line before a removed last line is the last line now
+            if (removed.Break.Length == 0 && lineIndex > 0) lines[lineIndex - 1] = lines[lineIndex - 1] with { Break = "" };
+            return LineText.Join(lines);
+        }
+        if (SeriesRule(trimmed) is not { } rule) return null;
+
+        var key = DisplayText(trimmed);
+        var start = Markers(trimmed).Due ?? rule.FirstDay(today);
+        var done = TickedDays(lines.Select(l => LineText.TrimWhitespace(l.Text))).GetValueOrDefault(key) ?? [];
+        var open = rule.Days(start, today).Where(d => !done.Contains(d)).ToList();
+        DateOnly day;
+        if (occurrence is { } asked) day = asked;
+        else if (open.Contains(today)) day = today;
+        else if (open.Count > 0) day = open[0];
+        else return content;
+        if (done.Contains(day)) return content;
+
+        var indent = line[..(line.Length - line.TrimStart(' ', '\t').Length)];
+        var record = indent + "- [x] " + key + " 🔁 " + rule.Text + Marker("📅", day) + Marker("✅", today);
+        var movesOn = (open.Count > 0 && open[0] == day) || (open.Count == 0 && day == start);
+        var newStart = movesOn ? rule.Next(day, start) ?? start : start;
+        var series = LineText.TrimEndWhitespace(WithoutMarkers(line)) + " 🔁 " + rule.Text + Marker("📅", newStart);
+        var ending = lines[lineIndex].Break;
+        lines[lineIndex] = new Line(series, ending.Length > 0 ? ending : LineText.DominantBreak(content));
+        lines.Insert(lineIndex + 1, new Line(record, ending));
+        return LineText.Join(lines);
+    }
 
     private static DateOnly? MarkedDay(Regex regex, string line)
     {
@@ -102,8 +221,8 @@ public static class AgendaExtractor
     /// </summary>
     public static int MappedOffset(int offset, string old, string updated)
     {
-        var oldMarkers = DueMarker.Matches(old).Concat(DoneMarker.Matches(old)).ToList();
-        var newMarkers = DueMarker.Matches(updated).Concat(DoneMarker.Matches(updated)).ToList();
+        var oldMarkers = AllMarkers(old);
+        var newMarkers = AllMarkers(updated);
         static bool InMarker(int index, List<Match> markers) => markers.Any(m => index >= m.Index && index < m.Index + m.Length);
         var wordsBefore = Enumerable.Range(0, Math.Min(offset, old.Length)).Count(i => !InMarker(i, oldMarkers));
         var afterMarker = oldMarkers.Any(m => m.Index + m.Length == offset);
@@ -131,7 +250,21 @@ public static class AgendaExtractor
     public static string WithoutLinks(string line) =>
         !line.Contains("](") ? line : Link.Replace(PictureLink.Replace(line, ""), "$1");
 
-    public static string WithoutMarkers(string line) => DoneMarker.Replace(DueMarker.Replace(line, ""), "");
+    public static string WithoutMarkers(string line)
+    {
+        var text = DoneMarker.Replace(DueMarker.Replace(line, ""), "");
+        return text.Contains("🔁", StringComparison.Ordinal) ? RepeatMarker.Replace(text, "") : text;
+    }
+
+    /// <summary>Every marker the app writes into the lines of <paramref name="text"/>. The rule of a repeating to-do ends at its line.</summary>
+    private static List<Match> AllMarkers(string text)
+    {
+        var markers = DueMarker.Matches(text).Concat(DoneMarker.Matches(text)).ToList();
+        if (text.Contains("🔁", StringComparison.Ordinal)) markers.AddRange(RepeatMarkerInText.Matches(text));
+        return markers;
+    }
+
+    private static readonly Regex RepeatMarkerInText = new(@"[ \t]*🔁[ \t]*((?:(?!📅|✅|\u23F1).)*?)[ \t]*(?=📅|✅|\u23F1|\r|\n|$)");
 
     private static string Marker(string symbol, DateOnly day) =>
         $" {symbol} {day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}";
@@ -172,6 +305,19 @@ public static class AgendaExtractor
             (DateOnly? Due, DateOnly? Done)? old = known.TryGetValue(key, out var queue) && queue.Count > 0 ? queue.Dequeue() : null;
             var marks = Markers(line);
 
+            // A repeating to-do keeps its rule and its first day in markers; its words are not read as a day
+            if (Checklist.State(line) != true && SeriesRule(line) is { } rule)
+            {
+                var start = marks.Due ?? old?.Due ?? rule.FirstDay(old is null ? today : before);
+                if (RepeatText(line) != rule.Text || marks.Due != start || marks.Done is not null)
+                {
+                    var series = LineText.TrimEndWhitespace(WithoutMarkers(lines[index].Text));
+                    lines[index] = lines[index] with { Text = series + " 🔁 " + rule.Text + Marker("📅", start) };
+                }
+                previousDate = start;
+                continue;
+            }
+
             var due = marks.Due ?? old?.Due;
             DateOnly? found = null;
             if (due is null)
@@ -190,6 +336,8 @@ public static class AgendaExtractor
 
             if (due == marks.Due && done == marks.Done) continue;
             var text = LineText.TrimEndWhitespace(WithoutMarkers(lines[index].Text));
+            // The record of a ticked day of a repeating to-do keeps its rule
+            if (RepeatText(lines[index].Text) is { } repeat) text += " 🔁 " + repeat;
             if (due is { } d) text += Marker("📅", d);
             if (done is { } c) text += Marker("✅", c);
             lines[index] = lines[index] with { Text = text };
