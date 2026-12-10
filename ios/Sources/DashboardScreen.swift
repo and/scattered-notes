@@ -45,7 +45,7 @@ struct DashboardScreen: View {
                 if snapshot.isEmpty && !terms.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .listRowBackground(Color.clear)
-                } else if snapshot.isEmpty && isSettling && storage.notes.isEmpty {
+                } else if snapshot.isEmpty && (isSettling || storage.isReadingNotes) && storage.notes.isEmpty {
                     ProgressView("Loading notes")
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)

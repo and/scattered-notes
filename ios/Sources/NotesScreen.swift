@@ -47,6 +47,9 @@ struct NotesScreen: View {
             .overlay {
                 if !query.isEmpty && NoteSearch.search(query, in: notes, limit: 1).isEmpty {
                     ContentUnavailableView.search(text: query)
+                } else if storage.isReadingNotes && notes.isEmpty {
+                    // Zero notes just after launch means "not read yet"
+                    ProgressView("Loading notes")
                 }
             }
             .navigationTitle("Folders")

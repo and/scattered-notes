@@ -183,4 +183,40 @@ final class WatcherAndCacheTests: XCTestCase {
         XCTAssertEqual(notesSet, 2)
         XCTAssertEqual(manager.notes.first { $0.id == first.id }?.content, "one, and much more")
     }
+
+    // MARK: - The first read in the background
+
+    @MainActor
+    func testNotesReadInTheBackgroundAreTheSameAsNotesReadAtOnce() async throws {
+        let temporary = makeRoot()
+        let root = temporary.path.hasPrefix("/var/") ? URL(fileURLWithPath: "/private" + temporary.path, isDirectory: true) : temporary
+        let writer = makeManager(root: root)
+        writer.createProject(name: "Website", icon: "globe")
+        writer.createNote(title: "Inbox idea", content: "call the bank tomorrow")
+        writer.createNote(title: "Landing page", content: "Hero copy", category: .project, targetName: "Website")
+        let fm = FileManager.default
+        try "At the top\n".write(to: root.appendingPathComponent("Top.md"), atomically: true, encoding: .utf8)
+        try fm.createDirectory(at: root.appendingPathComponent("Journal"), withIntermediateDirectories: true)
+        try "Slept well\n".write(to: root.appendingPathComponent("Journal/Monday.md"), atomically: true, encoding: .utf8)
+        try fm.createDirectory(at: root.appendingPathComponent("Areas/Health"), withIntermediateDirectories: true)
+        try "Go to bed earlier\n".write(to: root.appendingPathComponent("Areas/Health/Sleep.md"), atomically: true, encoding: .utf8)
+        let atOnce = makeManager(root: root)
+
+        let suite = "com.scatterednotes.app.tests.watcher.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let later = NoteStorageManager(settings: AppSettings(notesDirectoryURL: root, defaults: defaults), enableFileWatcher: false, readsInBackground: true)
+        XCTAssertTrue(later.isReadingNotes)
+        XCTAssertTrue(later.notes.isEmpty, "nothing is read on the main thread at launch")
+        // Asked to read the folder meanwhile, as the app is when it becomes active: still nothing on the main thread
+        later.loadAll()
+        XCTAssertTrue(later.notes.isEmpty)
+
+        await later.whenNotesAreRead()
+        XCTAssertFalse(later.isReadingNotes)
+        XCTAssertEqual(later.notes, atOnce.notes)
+        XCTAssertEqual(later.notes.count, 5)
+        XCTAssertEqual(later.projects, atOnce.projects)
+        XCTAssertEqual(later.loadStats.loadCount, 1)
+    }
 }
