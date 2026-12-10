@@ -140,7 +140,7 @@ internal sealed class QuickCaptureWindow : Window
             if (destination.Type == CategoryType.Project && destination.Name is { } project &&
                 !_state.Store.Projects.Any(p => p.Name.Equals(project, StringComparison.OrdinalIgnoreCase)))
             {
-                destination = destination with { Name = _state.Store.CreateProject(project) ?? project };
+                destination = destination with { Name = _state.Store.TryCreateProject(project, null, out _) ?? project };
             }
             var content = QuickCapture.Content(text, destination);
             _state.Store.TryCreateNote("", content, destination.Type, destination.Name, QuickCapture.Tags(content), out error);

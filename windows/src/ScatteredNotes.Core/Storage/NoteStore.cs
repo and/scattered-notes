@@ -78,6 +78,19 @@ public sealed class NoteStore : IDisposable
     /// <summary>Raised when a note could not be written. The edit is still in the editor and is retried on the next save.</summary>
     public event EventHandler<Exception>? SaveFailed;
 
+    /// <summary>Raised when a project could not be created or deleted.</summary>
+    public event EventHandler<Exception>? ProjectChangeFailed;
+
+    /// <summary>
+    /// Why the notes folder could not be read, for example a drive that is not connected or a folder this
+    /// account may not open; null when the last read worked. The app stays open, shows the notes it had, and
+    /// <see cref="RetryFolder"/> reads the folder again.
+    /// </summary>
+    public Exception? LoadError { get; private set; }
+
+    /// <summary>Whether changes made in the folder by other apps are being followed.</summary>
+    public bool IsWatching => _watcher is not null;
+
     public NoteStore(AppSettings settings, bool enableFileWatcher = true, TimeZoneInfo? timeZone = null)
     {
         _settings = settings;
@@ -127,6 +140,32 @@ public sealed class NoteStore : IDisposable
     // MARK: Loading
 
     public void LoadAll()
+    {
+        try
+        {
+            ReadFolder();
+            LoadError = null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The notes as last read stay, so nothing looks deleted while the folder is away
+            LoadError = e;
+        }
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Reads the folder again after it could not be read, and follows its changes again if that could not be
+    /// started. Call it now and then; it does nothing when all is well. Returns true when the folder is readable.
+    /// </summary>
+    public bool RetryFolder()
+    {
+        if (LoadError is not null) LoadAll();
+        if (LoadError is null && _enableFileWatcher && _watcher is null) StartWatching();
+        return LoadError is null;
+    }
+
+    private void ReadFolder()
     {
         SetupDirectories();
         var projects = DiscoverFolders(ProjectsPath, CategoryType.Project);
@@ -178,7 +217,6 @@ public sealed class NoteStore : IDisposable
         _notes = loaded;
         SortNotes();
         if (Directory.Exists(AreasPath) || _notes.Any(n => n.CategoryType == CategoryType.Area)) MoveAreaNotesToInbox();
-        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
@@ -201,18 +239,36 @@ public sealed class NoteStore : IDisposable
         }
 
         if (!Directory.Exists(AreasPath)) return;
-        foreach (var dir in Directory.EnumerateDirectories(AreasPath))
+        try
         {
-            var files = Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName).ToList();
-            if (files.All(f => f is MetadataFileName or ".DS_Store" or "desktop.ini")) Directory.Delete(dir, recursive: true);
+            foreach (var dir in Directory.EnumerateDirectories(AreasPath))
+            {
+                var files = Directory.EnumerateFileSystemEntries(dir).Select(Path.GetFileName).ToList();
+                if (files.All(f => f is MetadataFileName or ".DS_Store" or "desktop.ini")) Directory.Delete(dir, recursive: true);
+            }
+            if (Directory.EnumerateFileSystemEntries(AreasPath).Select(Path.GetFileName).All(f => f is ".DS_Store" or "desktop.ini"))
+                Directory.Delete(AreasPath, recursive: true);
         }
-        if (Directory.EnumerateFileSystemEntries(AreasPath).Select(Path.GetFileName).All(f => f is ".DS_Store" or "desktop.ini"))
-            Directory.Delete(AreasPath, recursive: true);
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // An empty folder left behind harms nothing; the next load tries again
+        }
     }
 
-    private static bool IsHidden(string path) =>
-        Path.GetFileName(path).StartsWith('.') ||
-        (OperatingSystem.IsWindows() && File.GetAttributes(path).HasFlag(FileAttributes.Hidden));
+    private static bool IsHidden(string path)
+    {
+        if (Path.GetFileName(path).StartsWith('.')) return true;
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            return File.GetAttributes(path).HasFlag(FileAttributes.Hidden);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Gone or locked between being listed and being looked at; reading it decides what happens next
+            return false;
+        }
+    }
 
     private static List<ProjectArea> DiscoverFolders(string parent, CategoryType type)
     {
@@ -275,7 +331,7 @@ public sealed class NoteStore : IDisposable
             if (_fileCache.TryGetValue(file, out var cached) && cached.Modified == info.LastWriteTimeUtc && cached.Size == info.Length)
                 return cached.Note;
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -288,8 +344,9 @@ public sealed class NoteStore : IDisposable
         {
             raw = AtomicFile.ReadUtf8(file);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            // One file that cannot be read (locked, or not allowed) does not stop the other notes from loading
             Forget(file);
             return null;
         }
@@ -673,14 +730,48 @@ public sealed class NoteStore : IDisposable
     // MARK: Projects
 
     /// <summary>Creates a project folder and returns the name it got, which may differ to be valid on Windows.</summary>
-    public string? CreateProject(string name, string? icon = null) => CreateFolder(ProjectsPath, name, icon);
-
-    public void DeleteProject(string name)
+    /// <remarks>null also when the folder could not be made; <see cref="ProjectChangeFailed"/> says why.</remarks>
+    public string? CreateProject(string name, string? icon = null)
     {
-        if (!Directory.Exists(Path.Combine(ProjectsPath, name)) && _looseFolders.Contains(name))
-            DeleteLooseFolderNotes(Path.Combine(RootPath, name));
-        else
-            DeleteFolder(Path.Combine(ProjectsPath, name));
+        var folder = TryCreateProject(name, icon, out var error);
+        if (error is not null) ProjectChangeFailed?.Invoke(this, error);
+        return folder;
+    }
+
+    /// <summary><see cref="CreateProject"/> for a caller that shows the reason itself: <see cref="ProjectChangeFailed"/> is not raised.</summary>
+    public string? TryCreateProject(string name, string? icon, out Exception? error)
+    {
+        error = null;
+        try
+        {
+            return CreateFolder(ProjectsPath, name, icon);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error = e;
+            LoadAll();
+            return null;
+        }
+    }
+
+    /// <summary>Deletes a project and its notes. False when not everything could be deleted; what is left shows again.</summary>
+    public bool DeleteProject(string name)
+    {
+        try
+        {
+            if (!Directory.Exists(Path.Combine(ProjectsPath, name)) && _looseFolders.Contains(name))
+                DeleteLooseFolderNotes(Path.Combine(RootPath, name));
+            else
+                DeleteFolder(Path.Combine(ProjectsPath, name));
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A file held open by another app stops the delete part way; show what is still there
+            LoadAll();
+            ProjectChangeFailed?.Invoke(this, e);
+            return false;
+        }
     }
 
     /// <summary>
@@ -807,17 +898,27 @@ public sealed class NoteStore : IDisposable
     private void StartWatching()
     {
         StopWatching();
-        _watcher = new FileSystemWatcher(RootPath)
+        try
         {
-            IncludeSubdirectories = true,
-            NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
-        };
-        _watcher.Changed += OnFileEvent;
-        _watcher.Created += OnFileEvent;
-        _watcher.Deleted += OnFileEvent;
-        _watcher.Renamed += OnFileEvent;
-        _debounce = new Timer(_ => ReportChanges());
-        _watcher.EnableRaisingEvents = true;
+            var watcher = new FileSystemWatcher(RootPath)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite,
+            };
+            watcher.Changed += OnFileEvent;
+            watcher.Created += OnFileEvent;
+            watcher.Deleted += OnFileEvent;
+            watcher.Renamed += OnFileEvent;
+            _debounce = new Timer(_ => ReportChanges());
+            _watcher = watcher;
+            watcher.EnableRaisingEvents = true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // The folder is not there, or the system has no more watches to give (Linux has a limit per user).
+            // The app works without; RetryFolder starts it again
+            StopWatching();
+        }
     }
 
     private void StopWatching()

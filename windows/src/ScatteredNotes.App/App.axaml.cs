@@ -49,9 +49,27 @@ public partial class App : Application
             _unsavedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             _unsavedTimer.Tick += (_, _) =>
             {
+                // A notes folder that could not be read (a drive not connected yet, say) is read again first
+                if ((store.LoadError is not null || !store.IsWatching) && !store.RetryFolder()) return;
                 if (store.UnsavedCount > 0) store.RetryUnsaved();
             };
             _unsavedTimer.Start();
+
+            store.Changed += (_, _) => ShowFolderError();
+            Dispatcher.UIThread.Post(ShowFolderError);
+
+            // A file or folder error nothing else caught is shown, not left to end the app with unsaved text.
+            // Other errors still end it, after the notes not yet on disk are kept for the next start
+            Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                if (e.Exception is IOException or UnauthorizedAccessException)
+                {
+                    e.Handled = true;
+                    _ = Dialogs.ShowMessageAsync(_main is { IsVisible: true } ? _main : null, "Something went wrong with a file", e.Exception.Message);
+                    return;
+                }
+                KeepUnsavedBeforeCrash();
+            };
 
             SetUpTrayIcon();
             _hotKeys = new GlobalHotKeys();
@@ -193,6 +211,36 @@ public partial class App : Application
         _main?.FlushEditor();
         if (_state is null || _state.Store.RetryUnsaved() == 0) return true;
         return _state.Store.WriteUnsavedCopies(_unsavedDirectory);
+    }
+
+    private bool _folderErrorShown;
+
+    /// <summary>Says once that the notes folder cannot be read, and again only after it has been readable in between.</summary>
+    private void ShowFolderError()
+    {
+        if (_state is null) return;
+        if (_state.Store.LoadError is not { } error)
+        {
+            _folderErrorShown = false;
+            return;
+        }
+        if (_folderErrorShown) return;
+        _folderErrorShown = true;
+        _ = Dialogs.ShowMessageAsync(_main is { IsVisible: true } ? _main : null, "Couldn't open your notes folder",
+            $"{_state.Settings.NotesDirectory}\n\n{error.Message}\n\nScattered Notes keeps trying, and shows your notes when the folder is back. If it is on a drive or network share, connect it. You can also choose another folder in Settings.");
+    }
+
+    /// <summary>Last chance before an error ends the app: the open note and anything not yet on disk are written, or kept beside the settings.</summary>
+    internal void KeepUnsavedBeforeCrash()
+    {
+        try
+        {
+            SaveEverything();
+        }
+        catch (Exception)
+        {
+            // Nothing more can be done here
+        }
     }
 
     private void Quit()
