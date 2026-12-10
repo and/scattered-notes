@@ -105,7 +105,7 @@ private struct PlaceNotesScreen: View {
                     NavigationLink(value: note.id) { NoteRow(note: note, snippet: nil, terms: []) }
                 }
                 .onDelete { offsets in
-                    offsets.map { notes[$0] }.forEach(storage.delete(note:))
+                    offsets.map { notes[$0] }.forEach { storage.delete(note: $0) }
                 }
             } else {
                 let terms = NoteSearch.terms(in: query)
