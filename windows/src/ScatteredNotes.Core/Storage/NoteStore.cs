@@ -325,8 +325,27 @@ public sealed class NoteStore : IDisposable
         string? targetName = null,
         IReadOnlyList<string>? tags = null)
     {
+        var note = NewNote(title, content, category, targetName, tags);
+        Save(note);
+        return _notes.FirstOrDefault(n => n.Id == note.Id) ?? note;
+    }
+
+    /// <summary>
+    /// Creates a note for a caller that has the only copy of the text, such as Quick Capture: null when the file
+    /// could not be written, with the reason in <paramref name="error"/>, so the caller keeps the text and says
+    /// why. <see cref="SaveFailed"/> is not raised.
+    /// </summary>
+    public Note? TryCreateNote(
+        string title, string content, CategoryType category, string? targetName, IReadOnlyList<string>? tags, out Exception? error)
+    {
+        var note = NewNote(title, content, category, targetName, tags);
+        return Write(note, out error) ? _notes.FirstOrDefault(n => n.Id == note.Id) ?? note : null;
+    }
+
+    private static Note NewNote(string title, string content, CategoryType category, string? targetName, IReadOnlyList<string>? tags)
+    {
         var now = DateTimeOffset.UtcNow;
-        var note = new Note
+        return new Note
         {
             Title = title,
             Content = content,
@@ -336,13 +355,19 @@ public sealed class NoteStore : IDisposable
             UpdatedAt = now,
             Tags = tags ?? [],
         };
-        Save(note);
-        return _notes.FirstOrDefault(n => n.Id == note.Id) ?? note;
     }
 
     /// <summary>Writes the note to disk and updates <see cref="Notes"/>. Returns false when the file could not be written.</summary>
     public bool Save(Note note)
     {
+        if (Write(note, out var error)) return true;
+        SaveFailed?.Invoke(this, error!);
+        return false;
+    }
+
+    private bool Write(Note note, out Exception? error)
+    {
+        error = null;
         var existing = _notes.FirstOrDefault(n => n.Id == note.Id);
         if (existing is not null && existing.HasSameContent(note) && note.FilePath is not null) return true;
 
@@ -364,7 +389,15 @@ public sealed class NoteStore : IDisposable
             // Moved to another folder, or new. The old file goes only after the new one is safely on disk,
             // so a crash in between leaves a duplicate, never a lost note
             if (updated.FilePath is { } old && File.Exists(old)) stale = old;
-            filePath = UniqueFilePath(updated, destination);
+            try
+            {
+                filePath = UniqueFilePath(updated, destination);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                error = e;
+                return false;
+            }
             updated = updated with { FilePath = filePath };
         }
 
@@ -378,7 +411,7 @@ public sealed class NoteStore : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            SaveFailed?.Invoke(this, e);
+            error = e;
             return false;
         }
 

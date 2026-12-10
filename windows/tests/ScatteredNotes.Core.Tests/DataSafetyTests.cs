@@ -381,4 +381,41 @@ public class DataSafetyTests
         var name = FileNames.NoteFileName(new Note { Title = "a<b>c:d\"e/f\\g|h?i*j\u0001k con" });
         Assert.DoesNotContain(name, ch => "<>:\"/\\|?*".Contains(ch) || ch < 32);
     }
+
+    [Fact]
+    public void ACaptureThatCannotBeWrittenIsReportedToItsCaller()
+    {
+        using var temp = new TempStore();
+        // A file where the Inbox folder should be: nothing can be written into it
+        File.WriteAllText(temp.Store.InboxPath, "in the way");
+        var failures = 0;
+        temp.Store.SaveFailed += (_, _) => failures++;
+
+        var note = temp.Store.TryCreateNote("", "the only copy of this thought", CategoryType.Inbox, null, null, out var error);
+
+        // The caller is told, so it keeps the text; it shows the reason itself
+        Assert.Null(note);
+        Assert.NotNull(error);
+        Assert.Equal(0, failures);
+        Assert.Empty(temp.Store.Notes);
+
+        File.Delete(temp.Store.InboxPath);
+        var saved = temp.Store.TryCreateNote("", "the only copy of this thought", CategoryType.Inbox, null, null, out error);
+        Assert.NotNull(saved);
+        Assert.Null(error);
+        Assert.Equal("the only copy of this thought", temp.Open().Notes.Single().Content);
+    }
+
+    [Fact]
+    public void AFailedSaveIsReportedAndLeavesTheStoreAsItWas()
+    {
+        using var temp = new TempStore();
+        File.WriteAllText(temp.Store.InboxPath, "in the way");
+        Exception? reported = null;
+        temp.Store.SaveFailed += (_, e) => reported = e;
+
+        Assert.False(temp.Store.Save(new Note { Title = "One", Content = "text" }));
+        Assert.NotNull(reported);
+        Assert.Empty(temp.Store.Notes);
+    }
 }
