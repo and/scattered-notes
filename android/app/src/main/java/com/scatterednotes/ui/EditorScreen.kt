@@ -1,6 +1,7 @@
 package com.scatterednotes.ui
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -16,6 +17,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -24,11 +27,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -36,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
-import com.scatterednotes.core.Mentions
 import kotlinx.coroutines.delay
 import java.util.UUID
 
@@ -47,59 +51,44 @@ import java.util.UUID
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose: () -> Unit) {
-    var createdId by rememberSaveable { mutableStateOf<String?>(null) }
-    val id = noteId ?: createdId?.let(UUID::fromString)
-    val isNew = id == null
-    val note = id?.let { current -> state.notes.firstOrNull { it.id == current } }
-    var title by rememberSaveable(noteId) { mutableStateOf<String?>(if (noteId == null) "" else null) }
-    var content by rememberSaveable(noteId) { mutableStateOf<String?>(if (noteId == null) "" else null) }
-    // The title and text last loaded from or saved to the note. While the fields still match them,
-    // nothing was typed since, so nothing is saved and a newer version from another device shows
-    var syncedTitle by rememberSaveable(noteId) { mutableStateOf(title) }
-    var syncedContent by rememberSaveable(noteId) { mutableStateOf(content) }
-    var creating by rememberSaveable { mutableStateOf(false) }
+    // A new note gets its ID before it has a file, so a save started a moment ago is found by the next one
+    val newId = rememberSaveable { UUID.randomUUID().toString() }
+    val isNew = noteId == null
+    val id = noteId ?: UUID.fromString(newId)
+    val note = state.notes.firstOrNull { it.id == id }
+    var draft by rememberSaveable(noteId, stateSaver = EditorDraft.Saver) { mutableStateOf(EditorDraft.start(isNew)) }
     var confirmingDelete by rememberSaveable { mutableStateOf(false) }
+    // Set when the note is deleted here, so nothing typed is written back
+    var discarded by androidx.compose.runtime.remember { mutableStateOf(false) }
     val focus = androidx.compose.runtime.remember { FocusRequester() }
-    val isEdited = title != syncedTitle || content != syncedContent
 
     // Fill the fields when the note is first available, and again when a version saved on another
     // device arrives while nothing was typed here
-    if (note != null && (title == null || (!isEdited && (note.title != title || note.content != content)))) {
-        title = note.title
-        content = note.content
-        syncedTitle = note.title
-        syncedContent = note.content
-    }
+    val followed = draft.following(note, state.revision)
+    if (followed != draft) draft = followed
 
     // Saves only what was typed, so leaving a note never puts an older version back over one saved
     // on another device. A note emptied here is removed when leaving rather than kept as a blank file
     val save: (Boolean) -> Unit = save@{ leaving ->
-        val newTitle = title ?: return@save
-        val newContent = content ?: return@save
-        val isBlank = newTitle.isBlank() && newContent.isBlank()
-        if (isNew) {
-            if (isBlank || creating) return@save
-            creating = true
-            model.createNote(newTitle, newContent) { created ->
-                createdId = created.toString()
-                creating = false
-            }
-            syncedTitle = newTitle
-            syncedContent = newContent
+        val current = draft
+        val newTitle = current.title ?: return@save
+        val newContent = current.content ?: return@save
+        if (discarded) return@save
+        if (current.isBlank) {
+            if (leaving) model.delete(id)
             return@save
         }
-        val current = state.notes.firstOrNull { it.id == id } ?: return@save
-        if (isBlank) {
-            if (leaving) model.delete(current)
-        } else if (newTitle != syncedTitle || newContent != syncedContent) {
-            model.save(current.copy(title = newTitle, content = newContent, tags = Mentions.names(Mentions.Kind.TAG, newContent)))
-            syncedTitle = newTitle
-            syncedContent = newContent
+        if (!current.isEdited) return@save
+        // One save at a time while the note is open; when leaving, what was typed since goes after it
+        if (!leaving && (current.isSaving || current.saveFailed)) return@save
+        draft = current.sending()
+        model.saveText(id, newTitle, newContent, create = isNew) { result ->
+            draft = if (result.note != null) draft.saved(result.note, result.revision) else draft.failed()
         }
     }
     val latestSave by rememberUpdatedState(save)
 
-    LaunchedEffect(title, content) {
+    LaunchedEffect(draft.title, draft.content, draft.isSaving) {
         delay(800)
         latestSave(false)
     }
@@ -107,6 +96,7 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
     LaunchedEffect(noteId, note != null) {
         if (isNew || (note != null && note.content.isEmpty())) focus.requestFocus()
     }
+    val problems = problemSnackbar(model)
 
     Scaffold(
         topBar = {
@@ -117,7 +107,7 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
                 },
                 actions = {
                     if (note != null) {
-                        IconButton(onClick = { model.togglePin(note) }) {
+                        IconButton(onClick = { model.togglePin(note.id) }) {
                             Icon(
                                 Icons.Outlined.PushPin,
                                 contentDescription = if (note.isPinned) "Unpin" else "Pin",
@@ -131,8 +121,9 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
                 },
             )
         },
+        snackbarHost = { SnackbarHost(problems) },
     ) { padding ->
-        if (note == null && !isNew) {
+        if (note == null && !isNew && !draft.isEdited) {
             Text(
                 if (state.loaded) "This note was deleted, maybe on another device." else "",
                 modifier = Modifier.padding(padding).padding(16.dp),
@@ -146,9 +137,23 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
             unfocusedIndicatorColor = Color.Transparent,
         )
         Column(Modifier.padding(padding).imePadding().fillMaxSize()) {
+            if (draft.saveFailed) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp)) {
+                    Text(
+                        "Not saved yet. The notes folder couldn't be written.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = {
+                        draft = draft.copy(saveFailed = false)
+                        latestSave(false)
+                    }) { Text("Try Again") }
+                }
+            }
             TextField(
-                value = title ?: "",
-                onValueChange = { title = it },
+                value = draft.title ?: "",
+                onValueChange = { draft = draft.typed(title = it) },
                 placeholder = { Text("Title") },
                 textStyle = MaterialTheme.typography.titleLarge,
                 singleLine = true,
@@ -157,8 +162,8 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
                 modifier = Modifier.fillMaxWidth(),
             )
             TextField(
-                value = content ?: "",
-                onValueChange = { content = it },
+                value = draft.content ?: "",
+                onValueChange = { draft = draft.typed(content = it) },
                 placeholder = { Text("Write anything. \"call the bank tomorrow\" shows up on the Dashboard.") },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace),
                 colors = colors,
@@ -175,14 +180,25 @@ fun EditorScreen(model: AppViewModel, state: NotesState, noteId: UUID?, onClose:
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDelete = false
-                    // Stop the pending save from writing the note back
-                    title = null
-                    content = null
-                    model.delete(note)
+                    discarded = true
+                    model.delete(note.id)
                     onClose()
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Cancel") } },
         )
     }
+}
+
+/** Shows what [AppViewModel.problem] reports, such as a note that could not be saved, in a screen's snackbar. */
+@Composable
+fun problemSnackbar(model: AppViewModel): SnackbarHostState {
+    val host = androidx.compose.runtime.remember { SnackbarHostState() }
+    val problem by model.problem.collectAsState()
+    LaunchedEffect(problem) {
+        val message = problem ?: return@LaunchedEffect
+        host.showSnackbar(message)
+        model.problemShown()
+    }
+    return host
 }
