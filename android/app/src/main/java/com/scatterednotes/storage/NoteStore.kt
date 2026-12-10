@@ -22,7 +22,8 @@ import java.util.UUID
  * the Inbox tagged with the area's name. The Mac app removes the emptied area folders.
  *
  * Data safety rules: a moved note's new file is written before the old one is removed; loading never writes a
- * note file; files that cannot be read are left alone.
+ * note file; files that cannot be read are left alone; a folder that cannot be reached is an error, never an
+ * empty list of notes.
  */
 class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.systemDefault()) {
     var notes: List<Note> = emptyList()
@@ -50,9 +51,14 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
         }
     }
 
+    /**
+     * Reads the folder again. Throws [IOException] when it cannot be reached, e.g. a picked folder that was
+     * removed; [notes] then stay as they were. Folders are only made when a note is saved into them.
+     */
+    @Throws(IOException::class)
     fun loadAll() {
-        val inbox = folder(listOf("Inbox"), create = true)
-        val projectsDir = folder(listOf("Projects"), create = true)
+        val inbox = folder(listOf("Inbox"), create = false)
+        val projectsDir = folder(listOf("Projects"), create = false)
         val areasDir = folder(listOf("Areas"), create = false)
         projects = projectsDir?.folders()?.map { ProjectArea(it.name, CategoryType.PROJECT) }?.sortedBy { it.name.lowercase() } ?: emptyList()
 
@@ -132,7 +138,16 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
     }
 
     /** Writes the note and updates [notes]. Returns false when the file could not be written. */
-    fun save(note: Note): Boolean {
+    fun save(note: Note): Boolean = try {
+        write(note)
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        // The picked folder's permission was revoked
+        false
+    }
+
+    private fun write(note: Note): Boolean {
         val existing = notes.firstOrNull { it.id == note.id }
         if (existing != null && existing.hasSameContent(note) && note.filePath != null) return true
 
@@ -158,26 +173,29 @@ class NoteStore(private val root: NoteFolder, private val zone: ZoneId = ZoneId.
             updated = updated.copy(filePath = (destination + fileName).joinToString("/"))
         }
 
-        try {
-            dir.write(fileName, NoteFormat.serialize(updated))
-        } catch (_: IOException) {
-            return false
-        } catch (_: SecurityException) {
-            // The picked folder's permission was revoked
-            return false
-        }
+        dir.write(fileName, NoteFormat.serialize(updated))
         if (stale != null && stale != updated.filePath) {
-            folder(stale.split('/').dropLast(1), create = false)?.delete(stale.substringAfterLast('/'))
+            // The note is safely in its new place; an old file that cannot be removed now is only a duplicate
+            try {
+                folder(stale.split('/').dropLast(1), create = false)?.delete(stale.substringAfterLast('/'))
+            } catch (_: IOException) {
+            }
         }
 
         notes = sorted(notes.filter { it.id != updated.id } + updated)
         return true
     }
 
-    fun delete(note: Note) {
-        note.filePath?.let { path -> folder(path.split('/').dropLast(1), create = false)?.delete(path.substringAfterLast('/')) }
+    /** Removes the note's file and the note. Returns false, keeping the note, when the folder cannot be reached. */
+    fun delete(note: Note): Boolean {
+        try {
+            note.filePath?.let { path -> folder(path.split('/').dropLast(1), create = false)?.delete(path.substringAfterLast('/')) }
+        } catch (_: IOException) {
+            return false
+        }
         notes = notes.filter { it.id != note.id }
         agendaCache.remove(note.id)
+        return true
     }
 
     fun togglePin(note: Note): Boolean = save(note.copy(isPinned = !note.isPinned))

@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.DocumentsContract
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.Instant
 
@@ -17,9 +16,12 @@ data class FileEntry(val name: String, val modified: Instant?, val size: Long)
  */
 interface NoteFolder {
     val name: String
+    /** The folders and files here. Both throw [IOException] when the folder cannot be listed, e.g. it is gone. */
     fun folders(): List<NoteFolder>
     fun files(): List<FileEntry>
+    /** The folder of that name, made when [create] is set; null when there is none. Throws [IOException] when it cannot be reached or made. */
     fun folder(name: String, create: Boolean): NoteFolder?
+    /** The file's text, or null when it cannot be read */
     fun read(name: String): String?
     /** Replaces or creates the file. Throws [IOException] when it cannot be written. */
     fun write(name: String, text: String)
@@ -75,7 +77,19 @@ class TreeFolder(
 ) : NoteFolder {
     private data class Child(val id: String, val name: String, val isFolder: Boolean, val modified: Instant?, val size: Long)
 
-    private fun children(): List<Child> {
+    /**
+     * Runs a call to the folder's provider. A provider that lost the folder, or the permission for it,
+     * answers with all kinds of exceptions; they all mean the folder cannot be used right now.
+     */
+    private fun <T> provider(what: String, call: () -> T): T = try {
+        call()
+    } catch (e: IOException) {
+        throw e
+    } catch (e: RuntimeException) {
+        throw IOException("Could not $what", e)
+    }
+
+    private fun children(): List<Child> = provider("list $name") {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, documentId)
         val columns = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -85,7 +99,9 @@ class TreeFolder(
             DocumentsContract.Document.COLUMN_SIZE,
         )
         val result = mutableListOf<Child>()
-        resolver.query(uri, columns, null, null, null)?.use { cursor ->
+        // No cursor means the provider could not list the folder, which is not the same as an empty one
+        val rows = resolver.query(uri, columns, null, null, null) ?: throw IOException("Could not list $name")
+        rows.use { cursor ->
             while (cursor.moveToNext()) {
                 val name = cursor.getString(1) ?: ""
                 if (name.isEmpty()) continue
@@ -100,7 +116,7 @@ class TreeFolder(
                 )
             }
         }
-        return result
+        result
     }
 
     private fun child(name: String) = children().firstOrNull { it.name == name }
@@ -116,40 +132,35 @@ class TreeFolder(
     override fun folder(name: String, create: Boolean): NoteFolder? {
         child(name)?.let { return if (it.isFolder) TreeFolder(resolver, treeUri, it.id, it.name) else null }
         if (!create) return null
-        val created = DocumentsContract.createDocument(resolver, uriOf(documentId), DocumentsContract.Document.MIME_TYPE_DIR, name)
-            ?: return null
+        val created = provider("make $name") {
+            DocumentsContract.createDocument(resolver, uriOf(documentId), DocumentsContract.Document.MIME_TYPE_DIR, name)
+        } ?: throw IOException("Could not make $name")
         return TreeFolder(resolver, treeUri, DocumentsContract.getDocumentId(created), name)
     }
 
-    override fun read(name: String): String? {
-        val file = child(name) ?: return null
-        return try {
-            resolver.openInputStream(uriOf(file.id))?.use { it.readBytes().decodeToString() }
-        } catch (_: IOException) {
-            null
+    override fun read(name: String): String? = try {
+        child(name)?.let { file ->
+            provider("read $name") { resolver.openInputStream(uriOf(file.id))?.use { it.readBytes().decodeToString() } }
         }
+    } catch (_: IOException) {
+        null
     }
 
     override fun write(name: String, text: String) {
-        val uri = child(name)?.let { uriOf(it.id) }
-            // octet-stream keeps the name exactly as given; a text type could make the provider add an extension
-            ?: DocumentsContract.createDocument(resolver, uriOf(documentId), "application/octet-stream", name)
-            ?: throw IOException("Could not create $name")
-        try {
+        provider("write $name") {
+            val uri = child(name)?.let { uriOf(it.id) }
+                // octet-stream keeps the name exactly as given; a text type could make the provider add an extension
+                ?: DocumentsContract.createDocument(resolver, uriOf(documentId), "application/octet-stream", name)
+                ?: throw IOException("Could not create $name")
             // "wt" truncates, so a shorter note leaves no tail of the old one
             resolver.openOutputStream(uri, "wt")?.use { it.write(text.toByteArray()) } ?: throw IOException("Could not open $name")
-        } catch (e: FileNotFoundException) {
-            throw IOException(e)
         }
     }
 
-    override fun delete(name: String): Boolean {
-        val file = child(name) ?: return false
-        return try {
-            DocumentsContract.deleteDocument(resolver, uriOf(file.id))
-        } catch (_: FileNotFoundException) {
-            false
-        }
+    override fun delete(name: String): Boolean = try {
+        child(name)?.let { file -> provider("delete $name") { DocumentsContract.deleteDocument(resolver, uriOf(file.id)) } } ?: false
+    } catch (_: IOException) {
+        false
     }
 
     companion object {
