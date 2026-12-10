@@ -78,8 +78,9 @@ public enum AgendaExtractor {
                 guard !text.isEmpty else { continue }
                 let start = marks.due ?? rule.firstDay(onOrAfter: reference, calendar: calendar)
                 let done = ticked[text] ?? []
-                var days = rule.days(from: start, through: today, calendar: calendar).filter { !done.contains($0) }
-                if let upcoming = rule.next(after: today, from: start, calendar: calendar), !done.contains(upcoming) {
+                let monthDay = rule.monthDay(start: start, ticked: done, calendar: calendar)
+                var days = rule.days(from: start, through: today, calendar: calendar, monthDay: monthDay).filter { !done.contains($0) }
+                if let upcoming = rule.next(after: today, from: start, calendar: calendar, monthDay: monthDay), !done.contains(upcoming) {
                     days.append(upcoming)
                 }
                 for day in days {
@@ -362,7 +363,8 @@ public enum AgendaExtractor {
         let key = displayText(for: trimmed)
         let start = markers(in: trimmed, calendar: calendar).due ?? rule.firstDay(onOrAfter: today, calendar: calendar)
         let done = tickedDays(in: lines, calendar: calendar)[key] ?? []
-        let open = rule.days(from: start, through: today, calendar: calendar).filter { !done.contains($0) }
+        let monthDay = rule.monthDay(start: start, ticked: done, calendar: calendar)
+        let open = rule.days(from: start, through: today, calendar: calendar, monthDay: monthDay).filter { !done.contains($0) }
         let day: Date
         if let occurrence { day = calendar.startOfDay(for: occurrence) }
         else if open.contains(today) { day = today }
@@ -372,7 +374,7 @@ public enum AgendaExtractor {
 
         let indent = String(line.prefix { $0 == " " || $0 == "\t" })
         let record = indent + "- [x] " + key + " 🔁 " + rule.text + marker("📅", day, calendar: calendar) + marker("✅", today, calendar: calendar)
-        let newStart = (open.first == day || (open.isEmpty && day == start)) ? (rule.next(after: day, from: start, calendar: calendar) ?? start) : start
+        let newStart = (open.first == day || (open.isEmpty && day == start)) ? (rule.next(after: day, from: start, calendar: calendar, monthDay: monthDay ?? rule.monthDay(start: start, ticked: done.union([day]), calendar: calendar)) ?? start) : start
         var series = withoutMarkers(line)
         while let last = series.last, last.isWhitespace { series.removeLast() }
         lines[lineIndex] = series + " 🔁 " + rule.text + marker("📅", newStart, calendar: calendar)

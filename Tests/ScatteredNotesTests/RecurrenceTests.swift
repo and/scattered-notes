@@ -52,6 +52,24 @@ final class RecurrenceTests: XCTestCase {
         XCTAssertEqual(days, [day(2026, 1, 31), day(2026, 2, 28), day(2026, 3, 31), day(2026, 4, 30)])
     }
 
+    func testASeriesOfThe31stComesBackToThe31stAfterAShortMonth() {
+        // Ticked month by month, as a person does: the start written into the line moves each time
+        var content = "- [ ] pay rent 🔁 every month 📅 2026-01-31"
+        var starts: [String] = []
+        for now in [day(2026, 1, 31), day(2026, 2, 28), day(2026, 3, 31), day(2026, 4, 30)] {
+            content = try! XCTUnwrap(AgendaExtractor.togglingRepeating(0, in: content, occurrence: nil, now: now, calendar: cal))
+            starts.append(String(content.components(separatedBy: "\n")[0].suffix(10)))
+        }
+        XCTAssertEqual(starts, ["2026-02-28", "2026-03-31", "2026-04-30", "2026-05-31"])
+        let items = AgendaExtractor.items(from: Note(title: "Rent", content: content), calendar: cal, now: day(2026, 5, 31))
+        XCTAssertEqual(items.filter { !$0.isDone }.map(\.date), [day(2026, 5, 31), day(2026, 6, 30)])
+
+        // A start a person moved to another day is the day, whatever was ticked before
+        let moved = "- [ ] pay rent 🔁 every month 📅 2026-02-15\n- [x] pay rent 🔁 every month 📅 2026-01-31 ✅ 2026-01-31"
+        let after = try! XCTUnwrap(AgendaExtractor.togglingRepeating(0, in: moved, occurrence: nil, now: day(2026, 2, 15), calendar: cal))
+        XCTAssertTrue(after.hasPrefix("- [ ] pay rent 🔁 every month 📅 2026-03-15"))
+    }
+
     func testNamedWeekdays() {
         let rule = Recurrence(unit: .week, weekdays: [2, 5]) // Monday, Thursday
         // 2026-11-16 is a Monday
