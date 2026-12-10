@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.UUID
 
@@ -107,6 +108,13 @@ class AgendaTests {
         assertEquals(day(10, 26), parse("Class on the 26th"))
         assertNull(parse("Class on 31st of next month"))
         assertNull(parse("Buy the 3 apples"))
+    }
+
+    @Test
+    fun theNextLookAtTheDateIsJustAfterMidnight() {
+        assertEquals(61_000L, Dashboard.millisUntilNextDay(LocalDateTime.of(2026, 10, 26, 23, 59, 0)))
+        assertEquals(24 * 3600_000L + 1000, Dashboard.millisUntilNextDay(LocalDateTime.of(2026, 10, 26, 0, 0, 0)))
+        assertEquals(1001L, Dashboard.millisUntilNextDay(LocalDateTime.of(2026, 12, 31, 23, 59, 59, 999_000_000)))
     }
 
     @Test

@@ -24,6 +24,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,7 +44,12 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.scatterednotes.core.AgendaItem
 import com.scatterednotes.core.Dashboard
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.UUID
 
 /** Overdue, today, the next 14 days and open to-dos from every note, as on the Mac and Windows Dashboard. */
@@ -53,8 +62,8 @@ fun DashboardScreen(
     onCapture: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val today = LocalDate.now()
-    val dashboard = Dashboard.build(state.notes, state.agenda, today)
+    val today = rememberToday(onNewDay = model::reload)
+    val dashboard = remember(state.notes, state.agenda, today) { Dashboard.build(state.notes, state.agenda, today) }
     // Everything ticked earlier starts folded away
     var completedExpanded by rememberSaveable { mutableStateOf(false) }
 
@@ -123,6 +132,37 @@ fun DashboardScreen(
             Icon(Icons.Outlined.Edit, contentDescription = "Quick Capture")
         }
     }
+}
+
+/**
+ * Today's date, kept right while the screen is open: it is looked at again at midnight and whenever the app
+ * comes back to the front, since the phone may have slept through midnight. [onNewDay] runs when the day has
+ * changed, so the notes are read again: a repeating to-do has a new item each day.
+ */
+@Composable
+private fun rememberToday(onNewDay: () -> Unit): LocalDate {
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    val newDay by rememberUpdatedState(onNewDay)
+    fun look() {
+        val now = LocalDate.now()
+        if (now != today) {
+            today = now
+            newDay()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(Dashboard.millisUntilNextDay(LocalDateTime.now()))
+            look()
+        }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) look() }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    return today
 }
 
 private fun LazyListScope.section(
