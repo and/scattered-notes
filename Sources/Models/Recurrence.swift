@@ -132,7 +132,10 @@ public struct Recurrence: Equatable, Sendable {
     /// The days from `start` through `end` the rule falls on, oldest first. `start` is the first day of the
     /// series: every step is counted from it, so "every 3 days" keeps its rhythm. Bounded, so a series
     /// started years ago cannot make a huge list.
-    public func days(from start: Date, through end: Date, calendar: Calendar = .current) -> [Date] {
+    ///
+    /// `monthDay` is the day of the month a monthly or yearly series really falls on, when `start` is the
+    /// end of a shorter month: a series of the 31st whose start is now 28 February goes on with 31 March.
+    public func days(from start: Date, through end: Date, calendar: Calendar = .current, monthDay: Int? = nil) -> [Date] {
         let first = calendar.startOfDay(for: start)
         let last = calendar.startOfDay(for: end)
         guard first <= last else { return [] }
@@ -174,7 +177,11 @@ public struct Recurrence: Equatable, Sendable {
         while count < limit * 2 {
             count += 1
             // Each day is counted from the start, so the end of a short month never shifts later ones
-            guard let day = calendar.date(byAdding: component, value: k * step, to: first) else { break }
+            guard var day = calendar.date(byAdding: component, value: k * step, to: first) else { break }
+            if let monthDay, unit == .month || unit == .year, let length = calendar.range(of: .day, in: .month, for: day)?.count,
+               let moved = calendar.date(bySetting: .day, value: min(monthDay, length), of: calendar.date(byAdding: .day, value: 1 - calendar.component(.day, from: day), to: day) ?? day) {
+                day = calendar.startOfDay(for: moved)
+            }
             if day > last { break }
             result.append(day)
             k += 1
@@ -183,7 +190,7 @@ public struct Recurrence: Equatable, Sendable {
     }
 
     /// The first day after `day` the rule falls on, counting from the series start `start`
-    public func next(after day: Date, from start: Date, calendar: Calendar = .current) -> Date? {
+    public func next(after day: Date, from start: Date, calendar: Calendar = .current, monthDay: Int? = nil) -> Date? {
         let after = calendar.startOfDay(for: day)
         let horizon: Int
         switch unit {
@@ -196,6 +203,17 @@ public struct Recurrence: Equatable, Sendable {
         // A start still ahead of `day` is itself the next day
         let from = calendar.startOfDay(for: start)
         if from > after { return firstDay(onOrAfter: from, calendar: calendar) }
-        return days(from: from, through: end, calendar: calendar).first { $0 > after }
+        return days(from: from, through: end, calendar: calendar, monthDay: monthDay).first { $0 > after }
+    }
+
+    /// The day of the month a monthly or yearly series falls on when its start has slid to the end of a
+    /// shorter month: the latest day of a month among the days already ticked. Nil when the start is not
+    /// the last day of its month (then the start says the day), or when no ticked day is later in a month.
+    public func monthDay(start: Date, ticked: Set<Date>, calendar: Calendar = .current) -> Int? {
+        guard unit == .month || unit == .year, !ticked.isEmpty,
+              let length = calendar.range(of: .day, in: .month, for: start)?.count else { return nil }
+        let day = calendar.component(.day, from: start)
+        guard day == length, let latest = ticked.map({ calendar.component(.day, from: $0) }).max(), latest > day else { return nil }
+        return latest
     }
 }
