@@ -59,8 +59,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        sharedText.value = intent.sharedText()
-        if (intent.opensDashboard()) dashboardRequests.value++
+        if (savedInstanceState == null) {
+            // Opened again from Recents, Android hands over the intent of the first time; it was acted on then
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handle(intent)
+        } else {
+            // Android rebuilt the screen (the phone was turned, the theme changed) or brought the app back.
+            // The intent that first opened it is still there and was acted on then: sharing the text again
+            // would offer the same note twice, and "open the Dashboard" would close the note being written
+            sharedText.value = savedInstanceState.getString(STATE_SHARED_TEXT)
+        }
         model.updater.checkIfDue()
         // Sets the morning summary's alarm again, in case Android dropped it
         MorningReminder.schedule(this)
@@ -76,11 +83,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    /** Acts on what the app was opened for: text shared from another app, or a tapped morning summary */
+    private fun handle(intent: Intent) {
         if (intent.opensDashboard()) dashboardRequests.value++
-        sharedText.value = intent.sharedText()
+        // Something else arriving meanwhile does not take away shared text still waiting in Quick Capture
+        intent.sharedText()?.let { sharedText.value = it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // Shared text still open in Quick Capture comes back with the rebuilt screen
+        outState.putString(STATE_SHARED_TEXT, sharedText.value)
     }
 
     private fun Intent.opensDashboard() = getBooleanExtra(MorningReminder.EXTRA_OPEN_DASHBOARD, false)
+
+    private companion object {
+        const val STATE_SHARED_TEXT = "sharedText"
+    }
 
     private fun Intent.sharedText(): String? =
         if (action == Intent.ACTION_SEND) getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } else null
