@@ -199,4 +199,16 @@ class NoteStoreTests {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun aPickedFolderTheAppMayNoLongerUseIsNeverSwappedForTheAppsOwn() {
+        assertEquals(AppFolder.Source.OWN, AppFolder.source(null, mayReadAndWrite = false))
+        assertEquals(AppFolder.Source.PICKED, AppFolder.source("content://tree/notes", mayReadAndWrite = true))
+        assertEquals(AppFolder.Source.LOST, AppFolder.source("content://tree/notes", mayReadAndWrite = false))
+
+        val store = NoteStore(LostFolder("Notes"))
+        assertThrows(IOException::class.java) { store.loadAll() }
+        assertFalse(store.save(Note(title = "Errands", content = "buy tomatoes")))
+        assertTrue(store.notes.isEmpty())
+    }
 }

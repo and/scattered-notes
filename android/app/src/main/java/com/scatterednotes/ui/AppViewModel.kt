@@ -73,6 +73,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     /** Only read and written on the storage thread */
     private var revision = 0L
     private var folderProblem: String? = null
+    /** What to say while the picked folder's permission is gone; see [AppFolder] */
+    @Volatile
+    private var lostFolder: String? = null
 
     init {
         openFolder()
@@ -81,8 +84,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private fun pickedTree(): Uri? = prefs.getString(KEY_TREE, null)?.let(Uri::parse)
 
     private fun openFolder() {
-        val (root, name, journal) = AppFolder.open(getApplication())
+        val (root, name, journal, problem) = AppFolder.open(getApplication())
         _folderName.value = name
+        lostFolder = problem
         store = NoteStore(root, journal = journal)
         reload()
     }
@@ -122,7 +126,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             throw e
         } catch (_: Exception) {
             // IOException from a folder that is gone; anything else a provider throws means the same to the person
-            "The notes folder can't be reached. It may have been moved, renamed or deleted, or its storage or app " +
+            lostFolder ?: "The notes folder can't be reached. It may have been moved, renamed or deleted, or its storage or app " +
                 "is missing. Choose the folder again in Settings."
         }
     }
