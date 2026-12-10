@@ -27,6 +27,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         [JsonPropertyName("checkForUpdates")] public bool? CheckForUpdates { get; set; }
         [JsonPropertyName("skippedVersion")] public string? SkippedVersion { get; set; }
         [JsonPropertyName("lastUpdateCheck")] public DateTimeOffset? LastUpdateCheck { get; set; }
+        [JsonPropertyName("windowLayout")] public WindowLayout? WindowLayout { get; set; }
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
@@ -40,6 +41,7 @@ public sealed class AppSettings : INotifyPropertyChanged
     private bool _checkForUpdates;
     private string? _skippedVersion;
     private DateTimeOffset? _lastUpdateCheck;
+    private WindowLayout? _windowLayout;
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
@@ -69,6 +71,7 @@ public sealed class AppSettings : INotifyPropertyChanged
         _checkForUpdates = stored?.CheckForUpdates ?? true;
         _skippedVersion = stored?.SkippedVersion;
         _lastUpdateCheck = stored?.LastUpdateCheck;
+        _windowLayout = stored?.WindowLayout;
     }
 
     public string NotesDirectory
@@ -123,6 +126,13 @@ public sealed class AppSettings : INotifyPropertyChanged
         set => Set(ref _lastUpdateCheck, value);
     }
 
+    /// <summary>How the main window was left, or null before it was ever closed.</summary>
+    public WindowLayout? WindowLayout
+    {
+        get => _windowLayout;
+        set => Set(ref _windowLayout, value);
+    }
+
     public void ResetToDefault()
     {
         NotesDirectory = DefaultNotesDirectory;
@@ -150,6 +160,7 @@ public sealed class AppSettings : INotifyPropertyChanged
             CheckForUpdates = _checkForUpdates,
             SkippedVersion = _skippedVersion,
             LastUpdateCheck = _lastUpdateCheck,
+            WindowLayout = _windowLayout,
         };
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         AtomicFile.WriteAllBytes(_path, JsonSerializer.SerializeToUtf8Bytes(stored, JsonOptions));
