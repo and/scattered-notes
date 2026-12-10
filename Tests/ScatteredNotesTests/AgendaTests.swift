@@ -209,6 +209,15 @@ final class AgendaTests: XCTestCase {
                                        now: now ?? monday, calendar: calendar)
     }
 
+    func testATickIsDatedTheDayItIsMadeNotTheDayOfTheLastSave() {
+        // Saved on Monday 26 Oct with both to-dos open; one is ticked on Thursday 29 Oct
+        let previous = "- [ ] Pay rent\n- [x] Send form\n- [ ] Call bank"
+        let ticked = resolve("- [x] Pay rent\n- [x] Send form\n- [ ] Call bank", previous: previous,
+                             previousUpdatedAt: day(10, 26), now: day(10, 29))
+        XCTAssertEqual(ticked, "- [x] Pay rent ✅ 2026-10-29\n- [x] Send form ✅ 2026-10-26\n- [ ] Call bank",
+                       "ticked now is today; ticked already at the last save, without a day, is that save's day")
+    }
+
     func testResolvingWritesTheDayOfRelativeWordsOnly() {
         let content = "Call bank tomorrow\nlunch on 2026-11-02\nbuy milk oct 28\n# Heading today\nplain line"
         let once = resolve(content)

@@ -270,11 +270,12 @@ public enum AgendaExtractor {
     ) -> String {
         let today = calendar.startOfDay(for: now)
         let before = previousUpdatedAt.map { calendar.startOfDay(for: $0) } ?? today
-        var known: [String: [(due: Date?, done: Date?)]] = [:]
+        var known: [String: [(due: Date?, done: Date?, ticked: Bool?)]] = [:]
         for raw in (previous ?? "").components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            known[displayText(for: line), default: []].append(markers(in: line, calendar: calendar))
+            let marks = markers(in: line, calendar: calendar)
+            known[displayText(for: line), default: []].append((marks.due, marks.done, checklistState(of: line)))
         }
 
         var lines = content.components(separatedBy: "\n")
@@ -309,7 +310,9 @@ public enum AgendaExtractor {
 
             var done = marks.done
             switch checklistState(of: line) {
-            case true?: done = marks.done ?? old?.done ?? (old == nil ? today : before)
+            // A line that was saved unticked is ticked now, so today is its day. Only a line that was
+            // already ticked when last saved, without its day, counts as ticked back then.
+            case true?: done = marks.done ?? old?.done ?? (old?.ticked == true ? before : today)
             case false?: done = nil
             case nil: break
             }
