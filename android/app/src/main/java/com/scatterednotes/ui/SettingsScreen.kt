@@ -64,6 +64,15 @@ fun SettingsScreen(model: AppViewModel, folderName: String?, modifier: Modifier 
         Button(onClick = { pick.launch(null) }) { Text("Choose Folder…") }
         if (folderName != null) {
             OutlinedButton(onClick = model::useAppFolder) { Text("Use Folder on This Phone") }
+            val left by model.leftOnPhone.collectAsState()
+            if (left > 0) {
+                Text(
+                    (if (left == 1) "1 note written before this folder was chosen is" else "$left notes written before this folder was chosen are") +
+                        " still only on this phone, and not shown while \"$folderName\" is in use.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Button(onClick = model::copyNotesFromPhone) { Text(if (left == 1) "Copy It into \"$folderName\"" else "Copy Them into \"$folderName\"") }
+            }
         }
         MorningSummarySettings()
         Text("Version $version", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

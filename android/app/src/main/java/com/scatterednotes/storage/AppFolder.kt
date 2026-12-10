@@ -37,6 +37,9 @@ object AppFolder {
     fun displayName(lastPathSegment: String?): String =
         Uri.decode(lastPathSegment ?: "").substringAfterLast(':').substringAfterLast('/')
 
+    /** The app's own folder, which only the app can see */
+    fun own(context: Context): NoteFolder = LocalFolder(File(context.applicationContext.filesDir, "ScatteredNotes"))
+
     fun open(context: Context): Opened {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -44,7 +47,7 @@ object AppFolder {
         // The permission is gone if the user revoked it, the folder's app was removed, or the app's
         // settings were restored on another phone
         val granted = tree != null && app.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
-        if (tree == null) return Opened(LocalFolder(File(app.filesDir, "ScatteredNotes")), null, null)
+        if (tree == null) return Opened(own(app), null, null)
         val name = displayName(tree.lastPathSegment)
         // One journal per picked folder, so a write left over for one is never finished in another
         val journal = WriteJournal(File(app.filesDir, "pending-writes/" + WriteJournal.digest(tree.toString()).take(16)))

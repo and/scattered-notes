@@ -335,6 +335,13 @@ class NoteStore(
         false
     }
 
+    /**
+     * Copies notes from another folder into this one, each as it is: same ID, text, dates and place (Inbox or
+     * its project). A note whose ID is already here is left out, so copying twice makes no duplicates.
+     * Returns how many were copied; the others are still where they came from.
+     */
+    fun copyIn(others: List<Note>): Int = others.count { other -> notes.none { it.id == other.id } && restore(other) }
+
     /** Removes the note's file and the note. Returns false, keeping the note, when the folder cannot be reached. */
     fun delete(note: Note): Boolean {
         try {

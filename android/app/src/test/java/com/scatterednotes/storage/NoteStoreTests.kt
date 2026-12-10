@@ -240,4 +240,40 @@ class NoteStoreTests {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun notesAreCopiedIntoAnotherFolderOnceAndAsTheyAre() {
+        val root = Files.createTempDirectory("sn-store").toFile()
+        try {
+            val phone = NoteStore(LocalFolder(File(root, "phone")))
+            phone.loadAll()
+            phone.createNote("Errands", "call the bank tomorrow")
+            phone.createNote("Plan", "paint the fence", CategoryType.PROJECT, "Home")
+            phone.togglePin(phone.notes.first { it.title == "Plan" })
+
+            val pickedDir = File(root, "picked")
+            val picked = NoteStore(LocalFolder(pickedDir))
+            picked.loadAll()
+            // A different note that happens to have the same file name as one being copied
+            val clash = File(pickedDir, phone.notes.first { it.title == "Errands" }.filePath!!)
+            clash.parentFile!!.mkdirs()
+            clash.writeText("someone else's errands")
+            picked.loadAll()
+
+            assertEquals(2, picked.copyIn(phone.notes))
+            assertEquals("someone else's errands", clash.readText())
+            for (note in phone.notes) {
+                val copy = picked.notes.single { it.id == note.id }
+                assertEquals(note.copy(filePath = copy.filePath), copy)
+                assertEquals(File(root, "phone/" + note.filePath).readText(), File(pickedDir, copy.filePath!!).readText())
+            }
+            assertTrue(picked.notes.single { it.title == "Plan" }.filePath!!.startsWith("Projects/Home/"))
+
+            assertEquals("copying again copies nothing", 0, picked.copyIn(phone.notes))
+            assertEquals(3, NoteStore(LocalFolder(pickedDir)).also { it.loadAll() }.notes.size)
+            assertEquals("the notes are still on the phone", 2, NoteStore(LocalFolder(File(root, "phone"))).also { it.loadAll() }.notes.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }
