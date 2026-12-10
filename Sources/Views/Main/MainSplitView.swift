@@ -65,10 +65,11 @@ public struct MainSplitView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .openNote)) { notification in
             // A row in the editor's Links column: open that note, in the current list if it is there
-            guard let id = notification.userInfo?["id"] as? UUID,
-                  let note = storageManager.notes.first(where: { $0.id == id }) else { return }
-            selectedNote = note
-            if !sidebarSelection.listScope.contains(note) { sidebarSelection = .all }
+            // Asked for from the menu bar: only the window that was brought forward opens it
+            if let window, let target = notification.object as? NSWindow, target !== window { return }
+            guard let id = notification.userInfo?["id"] as? UUID else { return }
+            if AppRouter.pendingNoteID == id { AppRouter.pendingNoteID = nil }
+            open(noteID: id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .noteDeleted)) { notification in
             // Close the deleted note; a Dashboard scope shows its Dashboard, the others show the empty pane
@@ -114,6 +115,11 @@ public struct MainSplitView: View {
             showingSearch = true
         }
         .onAppear {
+            if let id = AppRouter.pendingNoteID {
+                AppRouter.pendingNoteID = nil
+                // After the window has opened its last place, so the note asked for is what shows
+                DispatchQueue.main.async { open(noteID: id) }
+            }
             if AppRouter.pendingSearch {
                 AppRouter.pendingSearch = false
                 showingSearch = true
@@ -218,6 +224,12 @@ public struct MainSplitView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func open(noteID id: UUID) {
+        guard let note = storageManager.notes.first(where: { $0.id == id }) else { return }
+        selectedNote = note
+        if !sidebarSelection.listScope.contains(note) { sidebarSelection = .all }
     }
 }
 
