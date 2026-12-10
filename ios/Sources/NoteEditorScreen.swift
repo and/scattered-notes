@@ -26,6 +26,8 @@ struct NoteEditorScreen: View {
     /// The note made from what was typed, when this screen started without one
     @State private var createdID: Note.ID?
     @State private var confirmingDelete = false
+    @State private var namingProject = false
+    @State private var newProjectName = ""
     @FocusState private var editorFocused: Bool
 
     private var note: Note? { (noteID ?? createdID).flatMap { id in storage.notes.first { $0.id == id } } }
@@ -51,6 +53,22 @@ struct NoteEditorScreen: View {
                                 } label: {
                                     Label(note.isPinned ? "Unpin" : "Pin", systemImage: note.isPinned ? "pin.slash" : "pin")
                                 }
+                                Menu {
+                                    Button { move(to: .inbox, nil) } label: { Label("Inbox", systemImage: "tray") }
+                                        .disabled(note.categoryType == .inbox)
+                                    ForEach(storage.projects) { project in
+                                        Button { move(to: .project, project.name) } label: {
+                                            Label(project.name, systemImage: project.iconName)
+                                        }
+                                        .disabled(note.categoryType == .project && note.targetName?.caseInsensitiveCompare(project.name) == .orderedSame)
+                                    }
+                                    Divider()
+                                    Button { newProjectName = ""; namingProject = true } label: {
+                                        Label("New Project…", systemImage: "folder.badge.plus")
+                                    }
+                                } label: {
+                                    Label("Move to", systemImage: "folder")
+                                }
                                 Button(role: .destructive) { confirmingDelete = true } label: {
                                     Label("Delete Note", systemImage: "trash")
                                 }
@@ -65,6 +83,15 @@ struct NoteEditorScreen: View {
                         if let note { storage.delete(note: note) }
                         dismiss()
                     }
+                }
+                .alert("New Project", isPresented: $namingProject) {
+                    TextField("Name", text: $newProjectName)
+                    Button("Create and Move") {
+                        if let made = storage.createProject(name: newProjectName) { move(to: .project, made) }
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("The note moves into the new project.")
                 }
                 .onAppear {
                     guard !loaded else { return }
@@ -100,6 +127,13 @@ struct NoteEditorScreen: View {
             ContentUnavailableView("Note not found", systemImage: "questionmark.folder",
                                    description: Text("It may have been deleted on another device."))
         }
+    }
+
+    /// Files the note in the Inbox or a project. What was typed is saved first, so the move takes it along.
+    private func move(to category: CategoryType, _ project: String?) {
+        save(leaving: false)
+        guard let note else { return }
+        storage.move(note: note, to: category, targetName: project)
     }
 
     private var fields: some View {

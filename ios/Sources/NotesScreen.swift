@@ -7,6 +7,8 @@ struct NotesScreen: View {
     @ObservedObject private var storage = NoteStorageManager.shared
     @State private var query = ""
     @State private var path = NavigationPath()
+    @State private var namingProject = false
+    @State private var newProjectName = ""
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -60,11 +62,19 @@ struct NotesScreen: View {
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search all notes")
             .refreshable { NotesFolder.refresh() }
             .toolbar {
+                Button { newProjectName = ""; namingProject = true } label: {
+                    Label("New Project", systemImage: "folder.badge.plus")
+                }
                 Button {
                     path.append(NewNote(place: .inbox))
                 } label: {
                     Label("New Note", systemImage: "square.and.pencil")
                 }
+            }
+            .alert("New Project", isPresented: $namingProject) {
+                TextField("Name", text: $newProjectName)
+                Button("Create") { storage.createProject(name: newProjectName) }
+                Button("Cancel", role: .cancel) {}
             }
         }
     }

@@ -70,6 +70,27 @@ final class NoteEditingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No notes yet"].waitForExistence(timeout: 3))
     }
 
+    func testANewProjectShowsInTheFoldersAndANoteMovesIntoIt() {
+        app.buttons["New Project"].tap()
+        let name = app.alerts.textFields["Name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 3))
+        // A name is one folder name: the slash becomes a dash
+        name.typeText("Garden/Plans")
+        app.alerts.buttons["Create"].tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Garden-Plans'")).firstMatch.waitForExistence(timeout: 3))
+
+        app.buttons["New Note"].tap()
+        app.textViews.firstMatch.tap()
+        app.textViews.firstMatch.typeText("Prune the roses")
+        app.buttons["More"].tap()
+        app.buttons["Move to"].tap()
+        app.buttons["Garden-Plans"].tap()
+        XCTAssertTrue(app.navigationBars["Garden-Plans"].waitForExistence(timeout: 3), "the editor's title is the note's project")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Garden-Plans'")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Prune the roses"].waitForExistence(timeout: 3))
+    }
+
     func testSearchIsVisibleWithoutPullingTheListDown() {
         XCTAssertTrue(app.searchFields["Search all notes"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.searchFields["Search all notes"].isHittable)
