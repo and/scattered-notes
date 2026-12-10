@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0107A076CF95B253372B4BA0 /* UpdateWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43FAEF0A2236DB4AFCD18781 /* UpdateWindow.swift */; };
+		027963229C90E389FC09A1AB /* DateInsertTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B99342942A715CCF42DA9713 /* DateInsertTests.swift */; };
 		02827CBD068CAB141828B28F /* SuggestionEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A25FEA7C15F954962E2FB9F9 /* SuggestionEngine.swift */; };
 		049CA7FA39CD532AAEBBA8D9 /* NoteSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 254C136DED09B4C7C19ED46E /* NoteSearchTests.swift */; };
 		04BA198842F6A04C67212E49 /* LastPlace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 374310DE4DD88F63CBA00541 /* LastPlace.swift */; };
@@ -43,6 +44,7 @@
 		4DC4FE4897A1E126802FDC95 /* AgendaInspectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EF187FCD506A076E4FE6B9B /* AgendaInspectorView.swift */; };
 		50315F6F0A7BC59B743E95CF /* QuickCaptureView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 358ABA585A6F6C2E56A0D9FF /* QuickCaptureView.swift */; };
 		519DD44298F64CC036F97744 /* NoteSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B6D2A0D46535C891529A590 /* NoteSearch.swift */; };
+		53B84BB7616EA334464403EF /* DateInsert.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD126793902B7E8F6AFC7290 /* DateInsert.swift */; };
 		550DAEB63721B37541DEF507 /* AttachmentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FC59FF1B2F0E459F923073 /* AttachmentsTests.swift */; };
 		55B0C60801AA0695133591DB /* RecurrenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BA6251EFDB33BD34BECCCDE /* RecurrenceTests.swift */; };
 		5B19E7BCA82F306FC5514FF8 /* GlobalHotKeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67E656098D174D6C5F550B76 /* GlobalHotKeyManager.swift */; };
@@ -193,9 +195,11 @@
 		A041AE20A9B0AF8D26DA6B5D /* MorningSummary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MorningSummary.swift; sourceTree = "<group>"; };
 		A25FEA7C15F954962E2FB9F9 /* SuggestionEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SuggestionEngine.swift; sourceTree = "<group>"; };
 		A8AD7A8581F8543AFF58B236 /* UpdateChecker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateChecker.swift; sourceTree = "<group>"; };
+		AD126793902B7E8F6AFC7290 /* DateInsert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateInsert.swift; sourceTree = "<group>"; };
 		AEA0ADDFF3B60976746F1CA0 /* UpdateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpdateTests.swift; sourceTree = "<group>"; };
 		B0D3F5A1FB3271FA8E45D6CD /* QuickCapturePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickCapturePanel.swift; sourceTree = "<group>"; };
 		B889F6C7CEFC77B495D6B9EF /* Note.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Note.swift; sourceTree = "<group>"; };
+		B99342942A715CCF42DA9713 /* DateInsertTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DateInsertTests.swift; sourceTree = "<group>"; };
 		BD00A926E07A01D24792BB6B /* MainSplitView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainSplitView.swift; sourceTree = "<group>"; };
 		BF0519FCCC948608D85411EA /* ICloudFolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudFolder.swift; sourceTree = "<group>"; };
 		C02A45CF1F1A2277EBA71592 /* NewNoteDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewNoteDraft.swift; sourceTree = "<group>"; };
@@ -330,6 +334,7 @@
 				71504379205E8FD3202BAD62 /* CursorMemoryTests.swift */,
 				80814D1608FCE58CF8D4A6B1 /* DataSafetyTests.swift */,
 				2E1E4C847117A4B5FB07431C /* DateChangeTests.swift */,
+				B99342942A715CCF42DA9713 /* DateInsertTests.swift */,
 				7ADFB2A20F77609EB7EB380E /* EditorFocusTests.swift */,
 				670E0854AF270D6B598050FD /* EndToEndFeatureTests.swift */,
 				F2F1B5986233CE952B639E23 /* FloatingNoteTests.swift */,
@@ -393,6 +398,7 @@
 			isa = PBXGroup;
 			children = (
 				6EF187FCD506A076E4FE6B9B /* AgendaInspectorView.swift */,
+				AD126793902B7E8F6AFC7290 /* DateInsert.swift */,
 				170DD4DE854F67793DE1C60B /* EditorFocus.swift */,
 				79C76538AD9547EEB09D553A /* FloatingNotePanel.swift */,
 				2814189EC8CC7F2FAD200DF2 /* InlinePictures.swift */,
@@ -616,6 +622,7 @@
 				CBE177BC02CC684AAC4A5BC9 /* DashboardView.swift in Sources */,
 				1080F108D11F48981727FD8B /* DateChange.swift in Sources */,
 				3483249CAB3A137BF2610A1C /* DateChangeLog.swift in Sources */,
+				53B84BB7616EA334464403EF /* DateInsert.swift in Sources */,
 				6E54A0F5AF7CCA5D9DDFB180 /* EditorFocus.swift in Sources */,
 				2E9AA846D54A62AA43D50C0C /* EscapeToClose.swift in Sources */,
 				2BD3ACDAE532D328B1058364 /* FloatingNotePanel.swift in Sources */,
@@ -677,6 +684,7 @@
 				3FF8425BEDA30FD25FADA95B /* CursorMemoryTests.swift in Sources */,
 				3631E3335AA01F48356185AC /* DataSafetyTests.swift in Sources */,
 				1EF2683DABB00DCFD918E027 /* DateChangeTests.swift in Sources */,
+				027963229C90E389FC09A1AB /* DateInsertTests.swift in Sources */,
 				B2105603DD7D01A94E140FD8 /* EditorFocusTests.swift in Sources */,
 				060ED8CF603EB30A9CEB9A5A /* EndToEndFeatureTests.swift in Sources */,
 				13EBE703BED4C625977026EF /* FloatingNoteTests.swift in Sources */,

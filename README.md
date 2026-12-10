@@ -215,6 +215,8 @@ Scattered Notes collects no data. See [PRIVACY.md](PRIVACY.md).
 | `Esc` | Dismiss Quick Capture; in the main window go back to the Dashboard, then hide the window |
 | `↵` | On a selected note, start editing it (cursor after the searched word when opened from a search) |
 | `⌘ + N` | New Note in current project/inbox (Main Window) |
+| `⇧ + ⌘ + D` | Insert today's date (`2026-12-10`) where the cursor is; also in the **Insert** menu and on a right-click in the text |
+| `⌥ + ⇧ + ⌘ + D` | Insert the date and time (`2026-12-10 14:05`) |
 | `⌘ + Q` | Quit application |
 
 Both global shortcuts can be changed in **Settings → Global Shortcuts**.

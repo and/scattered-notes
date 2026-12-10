@@ -50,6 +50,12 @@ struct ScatteredNotesApp: App {
                 Button("Reload from Disk") { storageManager.reloadFromDisk() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
+            CommandMenu("Insert") {
+                Button(DateInsert.Kind.date.title) { DateInsert.insert(.date) }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                Button(DateInsert.Kind.dateAndTime.title) { DateInsert.insert(.dateAndTime) }
+                    .keyboardShortcut("d", modifiers: [.command, .shift, .option])
+            }
         }
         
         Settings {
