@@ -1,6 +1,8 @@
 package com.scatterednotes.core
 
+import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
@@ -85,6 +87,10 @@ data class Dashboard(
                 notesById = notesById,
             )
         }
+
+        /** How long until the day after [now] begins, and a little more so the clock is surely past midnight */
+        fun millisUntilNextDay(now: LocalDateTime): Long =
+            Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMillis() + 1000
 
         /** "Today", "Tomorrow", "Yesterday", a weekday within the week, otherwise e.g. "Mon, 2 Nov". */
         fun dayLabel(day: LocalDate, today: LocalDate, locale: Locale = Locale.getDefault()): String =
