@@ -12,10 +12,16 @@ extension Notification.Name {
 /// Each is saved in the attachments folder (see `Attachments`) and its link goes in where the cursor is.
 @MainActor
 enum NoteAttachments {
-    static let pickableTypes: [UTType] = [.image, .pdf]
+    nonisolated static let pickableTypes: [UTType] = [.image, .pdf]
+
+    /// Saves pictures off the main thread and returns the Markdown for them. A photo is made smaller and
+    /// written as a new file, which takes long enough for typing to stutter when done on the main thread.
+    static func saveInBackground(files: [URL], root: URL) async -> [String] {
+        await Task.detached(priority: .userInitiated) { save(files: files, root: root) }.value
+    }
 
     /// Saves pictures and returns the Markdown for them, one per line. Files that are not pictures are skipped.
-    static func save(files: [URL], root: URL) -> [String] {
+    nonisolated static func save(files: [URL], root: URL) -> [String] {
         files.compactMap { file in
             let type = UTType(filenameExtension: file.pathExtension)
             guard let type, pickableTypes.contains(where: { type.conforms(to: $0) }),
@@ -106,11 +112,18 @@ enum NoteAttachments {
                   let textView = window.firstResponder as? NSTextView, textView.isEditable, !textView.isFieldEditor
             else { return event }
             let handled = MainActor.assumeIsolated { () -> Bool in
-                guard let noteID = EditorFocus.openNoteID, let image = pastedImage(),
-                      let markdown = try? Attachments.save(imageData: image.data, typeHint: image.type, root: root()) else { return false }
-                // The open note's editor puts the link in its text (see NoteDetailEditorView)
-                NotificationCenter.default.post(name: .addPictureLinks, object: nil,
-                                                userInfo: ["noteID": noteID, "markdown": [markdown]])
+                guard let noteID = EditorFocus.openNoteID, let image = pastedImage() else { return false }
+                let folder = root()
+                Task {
+                    // Made smaller and written off the main thread; the link goes in when the file is there
+                    let markdown = await Task.detached(priority: .userInitiated) {
+                        try? Attachments.save(imageData: image.data, typeHint: image.type, root: folder)
+                    }.value
+                    guard let markdown else { return }
+                    // The open note's editor puts the link in its text (see NoteDetailEditorView)
+                    NotificationCenter.default.post(name: .addPictureLinks, object: nil,
+                                                    userInfo: ["noteID": noteID, "markdown": [markdown]])
+                }
                 return true
             }
             return handled ? nil : event
