@@ -307,4 +307,34 @@ class SearchAndFileNameTests {
         assertEquals("CON_", FileNames.sanitizeFolderName("CON"))
         assertEquals("a-b", FileNames.sanitizeFolderName(" a/b. "))
     }
+
+    @Test
+    fun anIndexFindsTheSameAsASearchFromScratchAndFollowsChanges() {
+        val cafe = Note(title = "Café list", content = "Meet at the CAFÉ on Monday\nBring the résumé", tags = listOf("food"))
+        val bank = Note(title = "Bank", content = "call the bank about the café loan", isPinned = true)
+        val index = NoteSearch.Index()
+        for (query in listOf("cafe", "CAFÉ resume", "#foo", "bank cafe", "nothing here", "  ")) {
+            assertEquals(query, NoteSearch.search(query, listOf(cafe, bank)), index.search(query, listOf(cafe, bank)))
+        }
+        assertEquals("Meet at the CAFÉ on Monday", index.search("cafe", listOf(cafe)).single().snippet)
+
+        // A changed note is read again; a note that is gone is no longer found
+        val edited = bank.copy(content = "call the bank about the mortgage")
+        assertEquals(listOf(cafe.id), index.search("cafe", listOf(cafe, edited)).map { it.note.id })
+        assertEquals(listOf(edited.id), index.search("mortgage", listOf(cafe, edited)).map { it.note.id })
+        assertTrue(index.search("cafe", listOf(edited)).isEmpty())
+    }
+
+    @Test
+    fun aMatchIsPlacedRightInTextThatChangesLengthWhenFolded() {
+        // The Korean syllable becomes three letters when its parts are taken apart, so later indexes shift
+        val text = "한 Café déjà vu"
+        assertEquals(2 to 4, NoteSearch.find(text, "cafe"))
+        assertEquals(7 to 4, NoteSearch.find(text, "DEJA"))
+        assertEquals(7 to 4, NoteSearch.find(text, "deja", startIndex = 3))
+        assertNull(NoteSearch.find(text, "cafe", startIndex = 3))
+        assertEquals(0 to 4, NoteSearch.find("Café déjà vu", "cafe"))
+        assertEquals(5 to 4, NoteSearch.find("Café déjà vu", "deja", startIndex = 4))
+        assertNull(NoteSearch.find("abc", ""))
+    }
 }
