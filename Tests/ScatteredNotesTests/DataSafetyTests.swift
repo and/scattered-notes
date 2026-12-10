@@ -376,4 +376,25 @@ final class DataSafetyTests: XCTestCase {
         manager.toggleChecklistItem(noteID: note.id, lineIndex: 1)
         XCTAssertEqual(manager.notes.first?.content, "- [ ] milk\n- [ ] bread")
     }
+
+    // MARK: - A version iCloud could not merge is kept as a copy
+
+    func testTheLosingVersionBecomesACopyBesideItsNote() throws {
+        let note = Note(title: "Plan", content: "written on the Mac", categoryType: .project, targetName: "Trip")
+        var other = note
+        other.content = "written on the iPhone"
+        let copy = try XCTUnwrap(NoteStorageManager.conflictCopy(of: note, holding: other.serializeToMarkdown()))
+        XCTAssertEqual(copy.title, "Plan (conflicting copy)")
+        XCTAssertEqual(copy.content, "written on the iPhone")
+        XCTAssertEqual(copy.categoryType, .project)
+        XCTAssertEqual(copy.targetName, "Trip")
+        XCTAssertNotEqual(copy.id, note.id)
+        // A second device that finds the same version makes the same note, so it shows once
+        XCTAssertEqual(NoteStorageManager.conflictCopy(of: note, holding: other.serializeToMarkdown())?.id, copy.id)
+    }
+
+    func testAVersionThatSaysTheSameMakesNoCopy() {
+        let note = Note(title: "Plan", content: "the same on both")
+        XCTAssertNil(NoteStorageManager.conflictCopy(of: note, holding: note.serializeToMarkdown()))
+    }
 }

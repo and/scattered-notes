@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 import SwiftUI
 
 @MainActor
@@ -46,6 +47,9 @@ public final class NoteStorageManager: ObservableObject {
     /// The files the last `loadAll()` left unread because they are only in iCloud
     private var filesOnlyInICloud: [URL] = []
     private var iCloudWait: Task<Void, Never>?
+    /// The note files the last `loadAll()` found with versions iCloud could not merge
+    private var filesWithConflicts: [URL] = []
+    private var keepingConflictVersions = false
 
     /// Agenda items per note, valid while the note's text and update time are unchanged, because the
     /// update time decides what relative words without a `📅` marker resolve to
@@ -206,7 +210,9 @@ public final class NoteStorageManager: ObservableObject {
         setupDirectories()
         let fileManager = FileManager.default
         filesOnlyInICloud = []
+        filesWithConflicts = []
         defer {
+            keepConflictVersions()
             let waiting = filesOnlyInICloud.filter { $0.pathExtension.lowercased() == "md" }.count
             if waiting != notesWaitingForICloud { notesWaitingForICloud = waiting }
             waitForICloudDownloads()
@@ -293,7 +299,7 @@ public final class NoteStorageManager: ObservableObject {
     
     private func loadNotesInDirectory(_ directory: URL, defaultCategory: CategoryType, targetName: String?) -> [Note] {
         let fileManager = FileManager.default
-        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey], options: [.skipsHiddenFiles]) else {
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemHasUnresolvedConflictsKey], options: [.skipsHiddenFiles]) else {
             return []
         }
         
@@ -314,9 +320,10 @@ public final class NoteStorageManager: ObservableObject {
     /// The parsed note at `file`, read from disk only when the file changed since it was last parsed.
     /// A note that is only in iCloud and was never read is left out until it has downloaded.
     private func cachedOrParsedNote(at file: URL) -> Note? {
-        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey])
+        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemHasUnresolvedConflictsKey])
         let modified = values?.contentModificationDate ?? .distantPast
         let size = values?.fileSize ?? -1
+        if values?.ubiquitousItemHasUnresolvedConflicts == true { filesWithConflicts.append(file) }
         if let cached = fileCache[file.path], cached.modified == modified, cached.size == size {
             return cached.note
         }
@@ -371,6 +378,62 @@ public final class NoteStorageManager: ObservableObject {
         }
     }
     
+    // MARK: - Versions iCloud could not merge
+    /// When a note is edited on two devices before they sync, iCloud keeps one version in the file and
+    /// the other beside it, out of sight. That other version as a note of its own, or nil when it says
+    /// the same as the note. Its id comes from the note and the text, so two devices that both find the
+    /// version make the same copy, which shows once.
+    nonisolated static func conflictCopy(of note: Note, holding raw: String) -> Note? {
+        let other = Note.parse(from: raw, fileURL: note.filePath)
+        guard other.content != note.content || other.title != note.title else { return nil }
+        let digest = SHA256.hash(data: Data((note.id.uuidString + "\n" + other.title + "\n" + other.content).utf8))
+        let bytes = Array(digest.prefix(16))
+        let id = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                             bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        let title = (other.title.isEmpty ? other.displayTitle : other.title) + " (conflicting copy)"
+        return Note(id: id, title: title, content: other.content, categoryType: note.categoryType, targetName: note.targetName)
+    }
+
+    /// Saves each version iCloud could not merge as a "(conflicting copy)" note beside its note, then
+    /// tells iCloud the conflict is settled. Until this ran, the losing version could not be seen at all.
+    private func keepConflictVersions() {
+        guard !keepingConflictVersions, !filesWithConflicts.isEmpty else { return }
+        keepingConflictVersions = true
+        let files = filesWithConflicts
+        Task { [weak self] in
+            // Reading a version can wait for its download, so it is read off the main thread
+            let found = await Task.detached { () -> [(file: URL, texts: [String], versions: Int)] in
+                files.map { file in
+                    let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: file) ?? []
+                    return (file, versions.compactMap { try? String(contentsOf: $0.url, encoding: .utf8) }, versions.count)
+                }
+            }.value
+            guard let self else { return }
+            defer { self.keepingConflictVersions = false }
+            for (file, texts, versions) in found {
+                // A version that could not be read stays as it is, for the next try
+                guard versions > 0, texts.count == versions,
+                      let note = self.notes.first(where: { $0.filePath?.path == file.path }) else { continue }
+                var kept = true
+                for text in texts {
+                    guard let copy = Self.conflictCopy(of: note, holding: text),
+                          !self.notes.contains(where: { $0.id == copy.id }) else { continue }
+                    self.createNote(title: copy.title, content: copy.content, category: copy.categoryType,
+                                    targetName: copy.targetName, tags: Note.tags(in: copy.content), id: copy.id)
+                    if !self.notes.contains(where: { $0.id == copy.id }) { kept = false }
+                }
+                guard kept else { continue }
+                try? self.coordinate(writingTo: file) { url in
+                    let current = NSFileVersion.unresolvedConflictVersionsOfItem(at: url) ?? []
+                    // One more arrived meanwhile: leave them all for the next load
+                    guard current.count == versions else { return }
+                    current.forEach { $0.isResolved = true }
+                    try NSFileVersion.removeOtherVersionsOfItem(at: url)
+                }
+            }
+        }
+    }
+
     // MARK: - CRUD Operations
     @discardableResult
     public func createNote(
@@ -378,9 +441,11 @@ public final class NoteStorageManager: ObservableObject {
         content: String = "",
         category: CategoryType = .inbox,
         targetName: String? = nil,
-        tags: [String] = []
+        tags: [String] = [],
+        id: UUID = UUID()
     ) -> Note {
         var note = Note(
+            id: id,
             title: title,
             content: content,
             categoryType: category,
