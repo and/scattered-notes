@@ -82,11 +82,24 @@ internal static class Dialogs
         return result;
     }
 
-    public static async Task ShowMessageAsync(Window owner, string title, string message)
+    /// <summary>Shows a message over <paramref name="owner"/>, or as a window of its own when there is no window to show it over.</summary>
+    public static async Task ShowMessageAsync(Window? owner, string title, string message)
     {
         var ok = new Button { Content = "OK", Classes = { "accent" } };
         var dialog = MakeDialog(title, new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap }, ok, new Button { Content = "Close", IsVisible = false });
         ok.Click += (_, _) => dialog.Close(true);
-        await dialog.ShowDialog<bool>(owner);
+        if (owner is { IsVisible: true })
+        {
+            await dialog.ShowDialog<bool>(owner);
+            return;
+        }
+        var closed = new TaskCompletionSource();
+        dialog.Closed += (_, _) => closed.TrySetResult();
+        dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        dialog.ShowInTaskbar = true;
+        dialog.Topmost = true;
+        dialog.Show();
+        dialog.Activate();
+        await closed.Task;
     }
 }

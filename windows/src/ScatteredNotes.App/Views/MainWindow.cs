@@ -57,9 +57,7 @@ internal sealed class MainWindow : Window
         _state.FocusRequested += OnFocusRequested;
         _state.SelectedNoteChanged += UpdateDetail;
         _state.Store.Changed += (_, _) => UpdateDetail();
-        _state.Store.SaveFailed += async (_, error) =>
-            await Dialogs.ShowMessageAsync(this, "Couldn't save the note",
-                $"Your text is still in the editor and will be saved again with your next change.\n\n{error.Message}");
+        _state.Store.SaveFailed += (_, error) => ShowSaveFailure(error);
 
         KeyDown += OnKeyDown;
 
@@ -72,6 +70,27 @@ internal sealed class MainWindow : Window
             Hide();
         };
         ApplySelectionLayout();
+    }
+
+    private bool _saveFailureShown;
+
+    /// <summary>
+    /// Says a note could not be written. One message at a time, and on its own when this window is hidden in the
+    /// notification area: a dialog cannot belong to a window that is not showing.
+    /// </summary>
+    private async void ShowSaveFailure(Exception error)
+    {
+        if (_saveFailureShown) return;
+        _saveFailureShown = true;
+        try
+        {
+            await Dialogs.ShowMessageAsync(IsVisible ? this : null, "Couldn't save the note",
+                $"Your text is still in the editor and will be saved again with your next change.\n\n{error.Message}");
+        }
+        finally
+        {
+            _saveFailureShown = false;
+        }
     }
 
     /// <summary>Writes the open note's unsaved text, e.g. before quitting.</summary>

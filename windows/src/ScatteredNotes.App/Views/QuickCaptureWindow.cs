@@ -18,6 +18,7 @@ internal sealed class QuickCaptureWindow : Window
     private readonly TextBox _text;
     private readonly DropDownButton _destinationButton;
     private readonly Button _save;
+    private readonly TextBlock _error = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, IsVisible = false, Classes = { "WcagOrange" } };
     private Destination _destination = Destination.Inbox;
     private bool _destinationPicked;
 
@@ -66,6 +67,7 @@ internal sealed class QuickCaptureWindow : Window
             if (!_destinationPicked && QuickCapture.DetectDestination(_text.Text ?? "", _state.Store.Projects) is { } detected)
                 _destination = detected;
             _save!.IsEnabled = !string.IsNullOrWhiteSpace(_text.Text);
+            _error.IsVisible = false;
             RefreshDestination();
         };
 
@@ -77,6 +79,9 @@ internal sealed class QuickCaptureWindow : Window
         footer.Children.Add(_save);
         footer.Children.Add(hints);
 
+        Avalonia.Automation.AutomationProperties.SetLiveSetting(_error, Avalonia.Automation.AutomationLiveSetting.Assertive);
+        _error.Margin = new Thickness(20, 0, 20, 8);
+
         var root = new DockPanel();
         var headerBorder = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Themed(Border.BorderBrushProperty, "CardBorder");
         var footerBorder = new Border { Child = footer, BorderThickness = new Thickness(0, 1, 0, 0) }.Themed(Border.BorderBrushProperty, "CardBorder");
@@ -84,6 +89,8 @@ internal sealed class QuickCaptureWindow : Window
         DockPanel.SetDock(footerBorder, Dock.Bottom);
         root.Children.Add(headerBorder);
         root.Children.Add(footerBorder);
+        DockPanel.SetDock(_error, Dock.Bottom);
+        root.Children.Add(_error);
         root.Children.Add(_text);
         Content = root;
 
@@ -124,16 +131,30 @@ internal sealed class QuickCaptureWindow : Window
         var text = _text.Text ?? "";
         if (string.IsNullOrWhiteSpace(text)) return;
 
-        // A destination typed inline that does not exist yet is created
+        // The text here is the only copy, so it stays, and the window with it, until the note is on disk
         var destination = _destination;
-        if (destination.Type == CategoryType.Project && destination.Name is { } project &&
-            !_state.Store.Projects.Any(p => p.Name.Equals(project, StringComparison.OrdinalIgnoreCase)))
+        Exception? error;
+        try
         {
-            destination = destination with { Name = _state.Store.CreateProject(project) ?? project };
+            // A destination typed inline that does not exist yet is created
+            if (destination.Type == CategoryType.Project && destination.Name is { } project &&
+                !_state.Store.Projects.Any(p => p.Name.Equals(project, StringComparison.OrdinalIgnoreCase)))
+            {
+                destination = destination with { Name = _state.Store.CreateProject(project) ?? project };
+            }
+            var content = QuickCapture.Content(text, destination);
+            _state.Store.TryCreateNote("", content, destination.Type, destination.Name, QuickCapture.Tags(content), out error);
         }
-
-        var content = QuickCapture.Content(text, destination);
-        _state.Store.CreateNote("", content, destination.Type, destination.Name, QuickCapture.Tags(content));
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            error = e;
+        }
+        if (error is not null)
+        {
+            _error.Text = $"Couldn't save the note, so it is still here. {error.Message}";
+            _error.IsVisible = true;
+            return;
+        }
         _text.Text = "";
         _destination = Destination.Inbox;
         _destinationPicked = false;
