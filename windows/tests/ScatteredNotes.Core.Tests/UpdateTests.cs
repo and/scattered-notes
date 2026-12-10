@@ -61,4 +61,39 @@ public class UpdateTests
     {
         Assert.Null(Release.FromJson("{ nope"));
     }
+
+    [Fact]
+    public void ADownloadIsCheckedAgainstTheSizeAndChecksumOfTheRelease()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "sn-update-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            File.WriteAllText(path, "the new version");
+            var sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(path)));
+            Release.Asset Asset(long size, string? digest) => new() { Name = "ScatteredNotes-1.2.0-windows.exe", Size = size, Digest = digest };
+
+            Assert.True(Asset(15, "sha256:" + sha).IsIntact(path));
+            Assert.True(Asset(15, "SHA256:" + sha.ToUpperInvariant()).IsIntact(path));
+            // Cut short, or the right size with other bytes
+            Assert.False(Asset(16, "sha256:" + sha).IsIntact(path));
+            Assert.False(Asset(15, "sha256:" + new string('0', 64)).IsIntact(path));
+            // A release from before GitHub recorded checksums, or a kind this app does not know: size only
+            Assert.True(Asset(15, null).IsIntact(path));
+            Assert.True(Asset(15, "sha512:abcd").IsIntact(path));
+            Assert.False(Asset(14, null).IsIntact(path));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void TheChecksumIsReadFromTheReleaseJson()
+    {
+        var sha = new string('a', 64);
+        var release = Release.FromJson($$"""{"tag_name":"v1.2.0","assets":[{"name":"ScatteredNotes-1.2.0-windows.exe","size":10,"browser_download_url":"https://example.invalid/x","digest":"sha256:{{sha}}"}]}""")!;
+        Assert.Equal(sha, release.WindowsAsset!.Sha256);
+        Assert.Null(R("v1.1.1").WindowsAsset!.Sha256);
+    }
 }
