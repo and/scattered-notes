@@ -58,7 +58,7 @@ internal sealed class QuickCaptureWindow : Window
             Padding = new Thickness(20, 14),
             VerticalContentAlignment = VerticalAlignment.Top,
             PlaceholderText = "Type a quick note, thought, or checklist…\nTip: +project files it in a project, #tag tags it, @name mentions a person.",
-        }.PastesWithOwnLineEndings();
+        }.PastesWithOwnLineEndings().InsertsDates();
         _text.Resources["TextControlBackgroundFocused"] = Brushes.Transparent;
         _text.Resources["TextControlBackgroundPointerOver"] = Brushes.Transparent;
         Avalonia.Automation.AutomationProperties.SetName(_text, "Quick note");
