@@ -1,13 +1,13 @@
 import CoreServices
 import Foundation
 
-/// Calls `onChange` on the main queue when anything inside a folder changes, including files in
-/// subfolders. Uses FSEvents, which reports edits made by other apps and by sync clients (iCloud,
+/// Calls `onChange` on the main queue with the changed paths when anything inside a folder changes,
+/// including files in subfolders. Paths are given under the folder as it was given (symlinks not resolved). Uses FSEvents, which reports edits made by other apps and by sync clients (iCloud,
 /// OneDrive) as well as files added, removed or renamed. Bursts of events are coalesced by `latency`.
 // Only touched on the main queue: created and stopped by the storage manager, called back by FSEvents there
 final class FolderWatcher: @unchecked Sendable {
     private var stream: FSEventStreamRef?
-    private let onChange: @MainActor () -> Void
+    private let onChange: @MainActor ([String]) -> Void
     /// The folder as given and as FSEvents reports it (symlinks resolved, e.g. /var is /private/var)
     private let rootPaths: [String]
 
@@ -23,7 +23,13 @@ final class FolderWatcher: @unchecked Sendable {
         rootPaths.contains { Self.isHidden(path, below: $0) }
     }
 
-    init?(url: URL, latency: TimeInterval = 0.3, onChange: @escaping @MainActor () -> Void) {
+    /// A changed path as FSEvents gives it, under the folder as given
+    private func asGiven(_ path: String) -> String {
+        guard rootPaths.count > 1, let resolved = rootPaths.last, path.hasPrefix(resolved + "/") else { return path }
+        return rootPaths[0] + path.dropFirst(resolved.count)
+    }
+
+    init?(url: URL, latency: TimeInterval = 0.3, onChange: @escaping @MainActor ([String]) -> Void) {
         self.onChange = onChange
         let resolved = url.resolvingSymlinksInPath().path
         self.rootPaths = resolved == url.path ? [url.path] : [url.path, resolved]
@@ -40,7 +46,8 @@ final class FolderWatcher: @unchecked Sendable {
             let changed = Unmanaged<CFArray>.fromOpaque(paths).takeUnretainedValue() as? [String] ?? []
             if count > 0, !changed.isEmpty, changed.allSatisfy({ watcher.isHidden($0) }) { return }
             // The stream is scheduled on the main queue, so this runs on the main thread
-            MainActor.assumeIsolated { watcher.onChange() }
+            let paths = changed.filter { !watcher.isHidden($0) }.map(watcher.asGiven)
+            MainActor.assumeIsolated { watcher.onChange(paths) }
         }
         let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer | kFSEventStreamCreateFlagUseCFTypes)
         guard let stream = FSEventStreamCreate(

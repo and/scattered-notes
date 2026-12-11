@@ -56,7 +56,8 @@ public enum ICloudFolder {
 }
 
 /// Follows the notes in the app's iCloud container through iCloud's own index. Calls `onChange` when
-/// a note arrives, changes or is removed on another device, and downloads notes that are only in
+/// a note arrives, changes or is removed on another device (with the files the update names, or nil
+/// for the first full list), and downloads notes that are only in
 /// the cloud (new ones from other devices, or ones the Mac removed to save space), so every note
 /// is readable on this device.
 @MainActor
@@ -64,19 +65,30 @@ final class ICloudWatcher {
     private let query = NSMetadataQuery()
     private var observers: [NSObjectProtocol] = []
 
-    init(onChange: @escaping @MainActor @Sendable () -> Void) {
+    init(onChange: @escaping @MainActor @Sendable ([URL]?) -> Void) {
         query.searchScopes = [NSMetadataQueryUbiquitousDocumentsScope]
         query.predicate = NSPredicate(format: "%K LIKE '*.md'", NSMetadataItemFSNameKey)
         query.notificationBatchingInterval = 0.5
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] notification in
+                let changed = Self.changedFiles(in: notification)
                 MainActor.assumeIsolated {
                     self?.downloadMissing()
-                    onChange()
+                    onChange(changed)
                 }
             })
         }
         query.start()
+    }
+
+    /// The files an update names: added, changed (also when only their upload or download state
+    /// changed) and removed. nil when it names none, as the first full list does.
+    private nonisolated static func changedFiles(in notification: Notification) -> [URL]? {
+        guard notification.name == .NSMetadataQueryDidUpdate, let info = notification.userInfo else { return nil }
+        let keys = [NSMetadataQueryUpdateAddedItemsKey, NSMetadataQueryUpdateChangedItemsKey, NSMetadataQueryUpdateRemovedItemsKey]
+        let items = keys.flatMap { info[$0] as? [NSMetadataItem] ?? [] }
+        let urls = items.compactMap { $0.value(forAttribute: NSMetadataItemURLKey) as? URL }
+        return urls.isEmpty || urls.count != items.count ? nil : urls
     }
 
     private func downloadMissing() {

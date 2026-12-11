@@ -218,6 +218,38 @@ final class DataSafetyTests: XCTestCase {
         XCTAssertTrue(try String(contentsOf: file, encoding: .utf8).contains("id: \(monday.id.uuidString)"))
     }
 
+    // MARK: - Typing stays quick
+
+    /// Each save used to be reported back by the folder watcher and read the whole folder again, which in
+    /// iCloud Drive held up typing for about a second at every pause
+    @MainActor
+    func testTheAppsOwnSavesDoNotReadTheFolderAgain() throws {
+        let root = makeRoot()
+        let suite = "com.scatterednotes.app.tests.safety.\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let manager = NoteStorageManager(settings: AppSettings(notesDirectoryURL: root, defaults: UserDefaults(suiteName: suite)!),
+                                         enableFileWatcher: true)
+        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(1.5)) }
+        var note = manager.createNote(content: "first line")
+        settle()
+
+        let before = manager.loadStats.loadCount
+        for word in ["two", "three", "four"] {
+            note.content += "\n" + word
+            manager.save(note: note)
+            settle()
+        }
+        XCTAssertEqual(manager.loadStats.loadCount, before, "the app's own saves are not read back")
+
+        // A change made by another app is still read
+        let file = try XCTUnwrap(manager.notes.first { $0.id == note.id }?.filePath)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        try (text + "\nfrom elsewhere").write(to: file, atomically: true, encoding: .utf8)
+        settle()
+        XCTAssertGreaterThan(manager.loadStats.loadCount, before)
+        XCTAssertTrue(manager.notes.first { $0.id == note.id }?.content.hasSuffix("from elsewhere") == true)
+    }
+
     // MARK: - A delete can be taken back
 
     @MainActor
