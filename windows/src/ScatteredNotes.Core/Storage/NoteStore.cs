@@ -243,15 +243,15 @@ public sealed class NoteStore : IDisposable
         var files = new Dictionary<string, CachedFile>(StringComparer.OrdinalIgnoreCase);
 
         var loaded = new List<Note>();
-        loaded.AddRange(LoadNotes(inboxPath, CategoryType.Inbox, null, cache, files));
+        loaded.AddRange(LoadNotes(inboxPath, CategoryType.Inbox, null, root, cache, files));
         // Notes at the top of the notes folder, as in an Obsidian vault, show in the Inbox
-        loaded.AddRange(LoadNotes(root, CategoryType.Inbox, null, cache, files));
+        loaded.AddRange(LoadNotes(root, CategoryType.Inbox, null, root, cache, files));
         foreach (var project in projects)
-            loaded.AddRange(LoadNotes(Path.Combine(projectsPath, project.Name), CategoryType.Project, project.Name, cache, files));
+            loaded.AddRange(LoadNotes(Path.Combine(projectsPath, project.Name), CategoryType.Project, project.Name, root, cache, files));
         foreach (var folder in loose)
-            loaded.AddRange(LoadNotes(Path.Combine(root, folder.Name), CategoryType.Project, folder.Name, cache, files));
+            loaded.AddRange(LoadNotes(Path.Combine(root, folder.Name), CategoryType.Project, folder.Name, root, cache, files));
         foreach (var area in areas)
-            loaded.AddRange(LoadNotes(Path.Combine(areasPath, area.Name), CategoryType.Area, area.Name, cache, files));
+            loaded.AddRange(LoadNotes(Path.Combine(areasPath, area.Name), CategoryType.Area, area.Name, root, cache, files));
 
         // Two files can hold the same note: a crash while moving it leaves its file in two folders, and a sync
         // service that could not merge two edits keeps the losing one beside the note ("… (conflicted copy).md",
@@ -396,7 +396,7 @@ public sealed class NoteStore : IDisposable
         }
     }
 
-    private static List<Note> LoadNotes(string directory, CategoryType category, string? targetName,
+    private static List<Note> LoadNotes(string directory, CategoryType category, string? targetName, string root,
         IReadOnlyDictionary<string, CachedFile> cache, Dictionary<string, CachedFile> files)
     {
         if (!Directory.Exists(directory)) return [];
@@ -404,7 +404,7 @@ public sealed class NoteStore : IDisposable
         foreach (var file in Directory.EnumerateFiles(directory))
         {
             if (!file.EndsWith(".md", StringComparison.OrdinalIgnoreCase) || IsHidden(file)) continue;
-            var note = CachedOrParsedNote(file, cache, files);
+            var note = CachedOrParsedNote(file, root, cache, files);
             if (note is null) continue;
             // Frontmatter without a destination takes it from the folder
             if (note.CategoryType == CategoryType.Inbox && category != CategoryType.Inbox)
@@ -419,7 +419,7 @@ public sealed class NoteStore : IDisposable
     /// parsed. Each file read or still as cached goes into <paramref name="files"/>; one that cannot be read
     /// does not, so it is read again next time.
     /// </summary>
-    private static Note? CachedOrParsedNote(string file, IReadOnlyDictionary<string, CachedFile> cache, Dictionary<string, CachedFile> files)
+    private static Note? CachedOrParsedNote(string file, string root, IReadOnlyDictionary<string, CachedFile> cache, Dictionary<string, CachedFile> files)
     {
         FileInfo info;
         cache.TryGetValue(file, out var cached);
@@ -449,8 +449,9 @@ public sealed class NoteStore : IDisposable
         }
         if (raw is null) return null;
         // A file without an ID of its own (one written by Obsidian, say) keeps the ID it was given when first
-        // read, so a note open in the editor is still the same note after another app changes its file
-        var note = NoteFormat.Parse(raw, file, cached?.Note.Id);
+        // read, so a note open in the editor is still the same note after another app changes its file. That
+        // ID comes from where the file is in the notes folder, so it is the same at every launch
+        var note = NoteFormat.Parse(raw, file, cached?.Note.Id ?? NoteFormat.StableId(Path.GetRelativePath(root, file)));
         files[file] = new CachedFile(info.LastWriteTimeUtc, info.Length, note);
         return note;
     }
