@@ -338,13 +338,13 @@ private struct RecentNoteRow: View {
                     Text(note.displayTitle).lineLimit(1)
                 } icon: {
                     Image(systemName: "doc.text")
-                        .foregroundColor(.wcagSecondaryText)
+                        .prominenceAwareColor(.wcagSecondaryText)
                 }
                 Spacer(minLength: 0)
                 Button(action: onRemove) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundColor(.wcagSecondaryText)
+                        .prominenceAwareColor(.wcagSecondaryText)
                 }
                 .buttonStyle(.plain)
                 .opacity(isHovering ? 1 : 0)
