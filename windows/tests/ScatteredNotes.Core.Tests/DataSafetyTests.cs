@@ -468,4 +468,21 @@ public class DataSafetyTests
         Assert.Equal(Convert.ToHexString(digest.AsSpan(0, 16)), copy.Id.ToString("N").ToUpperInvariant());
         Assert.Null(NoteStore.ConflictCopy(note, note with { IsPinned = true }));
     }
+
+    [Fact]
+    public void ANoteWithoutAnIdIsTheSameNoteAtEveryLaunchAndOnTheMac()
+    {
+        // The IDs the Mac app's NoteStorageManager.stableID gives these paths
+        Assert.Equal(Guid.Parse("C9E0A8B8-B943-605C-DE50-A1A4E15556C4"), NoteFormat.StableId("Inbox/Meeting notes.md"));
+        Assert.Equal(Guid.Parse("C9E0A8B8-B943-605C-DE50-A1A4E15556C4"), NoteFormat.StableId("Inbox\\Meeting notes.md"));
+        Assert.Equal(Guid.Parse("0DF22289-77B7-C619-C054-74A2A3880EC6"), NoteFormat.StableId("Projects/Cafe\u0301/plan.md"));
+
+        using var temp = new TempStore();
+        Directory.CreateDirectory(Path.Combine(temp.Root, "Inbox"));
+        File.WriteAllText(Path.Combine(temp.Root, "Inbox", "Meeting notes.md"), "---\ntitle: \"Meeting\"\n---\n\nbody");
+        var first = temp.Open().Notes.Single(n => n.Title == "Meeting");
+        var again = temp.Open().Notes.Single(n => n.Title == "Meeting");
+        Assert.Equal(Guid.Parse("C9E0A8B8-B943-605C-DE50-A1A4E15556C4"), first.Id);
+        Assert.Equal(first.Id, again.Id);
+    }
 }

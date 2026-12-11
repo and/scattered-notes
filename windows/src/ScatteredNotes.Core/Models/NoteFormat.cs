@@ -125,6 +125,20 @@ public static class NoteFormat
     }
 
     /// <summary>
+    /// The ID of a note whose file has no <c>id:</c> line, as a file made in another app has none until this app
+    /// saves it. It comes from where the file is in the notes folder (<paramref name="relativePath"/>, such as
+    /// <c>Inbox/Meeting notes.md</c>), so it is the same at every launch and the same one the Mac, iPhone and
+    /// Android apps give the file: SHA-256 of "note-file", a line break and the path, first 16 bytes.
+    /// </summary>
+    public static Guid StableId(string relativePath)
+    {
+        // One separator and one spelling of accented letters, whichever the disk or the sync service uses
+        var path = relativePath.Replace('\\', '/').Normalize(NormalizationForm.FormC);
+        var digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes("note-file\n" + path));
+        return new Guid(digest.AsSpan(0, 16), bigEndian: true);
+    }
+
+    /// <summary>
     /// Parses a note file. Dates missing from the frontmatter come from the file's timestamps when
     /// <paramref name="filePath"/> is given. A file without an ID of its own gets <paramref name="knownId"/>,
     /// the ID it had when it was last read, or else a new one.
