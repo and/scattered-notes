@@ -14,11 +14,12 @@ enum class CategoryType(val rawValue: String, val displayName: String) {
 }
 
 /**
- * How a note's file is written: with a byte-order mark at its start, as some Windows editors write them.
- * Reading takes the mark off, so the frontmatter is found; saving puts it back, so the file stays the way
- * the app that made it wrote it. The Mac app's `FileForm` does the same.
+ * How a note's file is written: with line breaks of two characters (CR LF) and sometimes a byte-order mark
+ * at its start, as Windows editors write them. Reading takes the mark off and makes every line break plain,
+ * so the frontmatter and every line are found the same way; saving puts both back, so the file stays the
+ * way the app that made it wrote it. The Mac app's `FileForm` does the same.
  */
-data class FileForm(val byteOrderMark: Boolean = false)
+data class FileForm(val crlf: Boolean = false, val byteOrderMark: Boolean = false)
 
 /** A project or area folder. */
 data class ProjectArea(val name: String, val type: CategoryType)
