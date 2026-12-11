@@ -235,6 +235,8 @@ Use `Ctrl` where the table above says `⌘`.
 | `→` | Sidebar: go on to the notes list (or the first Dashboard item). Notes list: open the note in the editor |
 | `←` | Notes list or Dashboard: back to the sidebar (from All Notes, onto the open note's project) |
 | `←` | In the note's text, with the cursor before the first character: back to the notes list, the note still selected (`Esc` goes back to the Dashboard) |
+| `Ctrl + Shift + D` | Insert today's date (`2026-12-10`) where the cursor is; also on a right-click in the text |
+| `Ctrl + Alt + Shift + D` | Insert the date and time (`2026-12-10 14:05`) |
 | `Space` | On a Dashboard item, tick it or untick it |
 | `↵` | On a Dashboard item, open its note |
 | `Ctrl + Q` | Quit |
