@@ -42,7 +42,9 @@ object NoteFormat {
         if (note.tags.isNotEmpty()) fm.append("tags: [").append(note.tags.joinToString(", ") { "\"$it\"" }).append("]\n")
         if (note.extraFrontmatter.isNotEmpty()) fm.append(note.extraFrontmatter).append('\n')
         fm.append("---\n\n")
-        val text = fm.toString() + note.content
+        var text = fm.toString() + note.content
+        // Through plain breaks first, so a CR LF typed or pasted into the text is not doubled
+        if (note.fileForm.crlf) text = text.replace("\r\n", "\n").replace("\n", "\r\n")
         return if (note.fileForm.byteOrderMark) "\uFEFF" + text else text
     }
 
@@ -116,7 +118,14 @@ object NoteFormat {
         // See FileForm: the mark is taken off here and put back on saving. With the mark left on, the file
         // would not start with "---" and its frontmatter would be read as text
         val byteOrderMark = fileText.startsWith('\uFEFF')
-        val raw = if (byteOrderMark) fileText.substring(1) else fileText
+        var raw = if (byteOrderMark) fileText.substring(1) else fileText
+        // The file's own form is that of its first line break; a few CR LF pasted into a plain file stay plain
+        var crlf = false
+        if (raw.contains("\r\n")) {
+            val first = raw.indexOf('\n')
+            crlf = first > 0 && raw[first - 1] == '\r'
+            raw = raw.replace("\r\n", "\n")
+        }
         var id = knownId ?: UUID.randomUUID()
         var title = ""
         var hasTitle = false
@@ -194,7 +203,7 @@ object NoteFormat {
             filePath = filePath,
             isPinned = pinned,
             extraFrontmatter = extra.joinToString("\n"),
-            fileForm = FileForm(byteOrderMark),
+            fileForm = FileForm(crlf, byteOrderMark),
         )
         // A note without a title of its own, as Obsidian writes them, is named by its file, as in Obsidian
         // and in the Mac app. Saving it then writes that name as its title, not its first line

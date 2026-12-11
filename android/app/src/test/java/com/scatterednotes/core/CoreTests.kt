@@ -175,7 +175,41 @@ class NoteFormatTests {
         assertEquals("7C1F3A52-1111-4B5B-9C8E-1234567890AB", note.idString)
         assertEquals("Groceries", note.title)
         assertEquals(Instant.parse("2026-10-27T03:30:00Z"), note.createdAt)
-        assertEquals("# Groceries\r\nmilk", note.content)
+        assertEquals("# Groceries\nmilk", note.content)
+    }
+
+    private val windowsFile = "---\r\nid: 02EFF95A-1111-4B5B-9C8E-1234567890AB\r\ntitle: \"From Windows\"\r\ntype: inbox\r\n" +
+        "created_at: 2026-11-01T10:00:00.000Z\r\nupdated_at: 2026-11-01T10:00:00.000Z\r\nrating: 4\r\n---\r\n\r\n- [ ] a\r\n- [ ] b\r\ntext"
+
+    @Test
+    fun aWindowsFileIsReadWholeAndWrittenBackAsItWas() {
+        for (file in listOf(windowsFile, "\uFEFF" + windowsFile)) {
+            val note = NoteFormat.parse(file, "Inbox/From Windows.md")
+            assertEquals("02EFF95A-1111-4B5B-9C8E-1234567890AB", note.idString)
+            assertEquals("From Windows", note.title)
+            assertEquals("plain line breaks in memory", "- [ ] a\n- [ ] b\ntext", note.content)
+            assertEquals("rating: 4", note.extraFrontmatter)
+            assertEquals("saved in the form it was read in", file, NoteFormat.serialize(note))
+        }
+    }
+
+    @Test
+    fun tickingInAWindowsFileKeepsEveryLineWhereItWas() {
+        val read = NoteFormat.parse(windowsFile, "Inbox/From Windows.md")
+        val note = read.copy(content = Checklist.toggleLine(0, read.content))
+        assertTrue(note.content, note.content.startsWith("- [x] a"))
+        assertEquals("no blank lines between the lines", 3, note.content.split("\n").size)
+        val saved = NoteFormat.serialize(note)
+        assertFalse("every line break is still CR LF", saved.replace("\r\n", "").contains("\n"))
+        assertEquals("one frontmatter block", 3, saved.split("---\r\n").size)
+    }
+
+    @Test
+    fun crlfPastedIntoAPlainFileIsReadAsPlainBreaks() {
+        val note = NoteFormat.parse(NoteFormat.serialize(Note(title = "Plain", content = "one\r\ntwo\nthree")), "Inbox/Plain.md")
+        assertEquals("one\ntwo\nthree", note.content)
+        assertFalse(note.fileForm.crlf)
+        assertFalse(NoteFormat.serialize(note).contains("\r"))
     }
 
     @Test
