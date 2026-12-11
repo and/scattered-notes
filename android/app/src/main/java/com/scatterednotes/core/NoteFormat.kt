@@ -1,5 +1,8 @@
 package com.scatterednotes.core
 
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.text.Normalizer
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -110,6 +113,20 @@ object NoteFormat {
     }
 
     /**
+     * The id of a note whose file has no `id:` line, as a file made in another app has none until this app
+     * saves it. It comes from where the file is in the notes folder ([relativePath], such as
+     * "Inbox/Meeting notes.md"), so it is the same at every launch and the same one the Mac and iPhone apps
+     * give the file: SHA-256 of "note-file", a line break and the path, first 16 bytes.
+     */
+    fun stableId(relativePath: String): UUID {
+        // One spelling of accented letters, whichever one the disk or the sync service uses
+        val path = Normalizer.normalize(relativePath, Normalizer.Form.NFC)
+        val digest = MessageDigest.getInstance("SHA-256").digest("note-file\n$path".toByteArray(Charsets.UTF_8))
+        val buffer = ByteBuffer.wrap(digest, 0, 16)
+        return UUID(buffer.long, buffer.long)
+    }
+
+    /**
      * Parses a note file. Dates missing from the frontmatter fall back to [fileModified], then to now.
      * A file with no ID of its own, such as an Obsidian note, gets [knownId] when the file was read before,
      * so it stays the same note when another app changes it.
@@ -126,7 +143,7 @@ object NoteFormat {
             crlf = first > 0 && raw[first - 1] == '\r'
             raw = raw.replace("\r\n", "\n")
         }
-        var id = knownId ?: UUID.randomUUID()
+        var id = knownId ?: filePath?.let(::stableId) ?: UUID.randomUUID()
         var title = ""
         var hasTitle = false
         var category = CategoryType.INBOX

@@ -205,6 +205,17 @@ class NoteFormatTests {
     }
 
     @Test
+    fun aNoteWithoutAnIdIsTheSameNoteAtEveryReadAndOnTheMac() {
+        val file = "---\ntitle: \"Meeting\"\n---\n\nbody"
+        val first = NoteFormat.parse(file, "Inbox/Meeting notes.md")
+        assertEquals("the id a later read gives it", first.id, NoteFormat.parse(file, "Inbox/Meeting notes.md").id)
+        // The ids the Mac app's NoteStorageManager.stableID gives the same paths
+        assertEquals("C9E0A8B8-B943-605C-DE50-A1A4E15556C4", first.idString)
+        assertEquals("0DF22289-77B7-C619-C054-74A2A3880EC6", NoteFormat.stableId("Projects/Cafe\u0301/plan.md").toString().uppercase())
+        assertTrue("a file of its own id keeps it", NoteFormat.parse(windowsFile, "Inbox/Meeting notes.md").idString.startsWith("02EFF95A"))
+    }
+
+    @Test
     fun crlfPastedIntoAPlainFileIsReadAsPlainBreaks() {
         val note = NoteFormat.parse(NoteFormat.serialize(Note(title = "Plain", content = "one\r\ntwo\nthree")), "Inbox/Plain.md")
         assertEquals("one\ntwo\nthree", note.content)
