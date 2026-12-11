@@ -26,9 +26,14 @@ targets:
         group: Shared
         excludes:
           - FolderWatcher.swift
+      - path: Shared
+    dependencies:
+      - target: ScatteredNotesShare
     entitlements:
       path: Sources/ScatteredNotesiOS.entitlements
       properties:
+        # The folder the share extension leaves shared items in (see SharedCaptures)
+        com.apple.security.application-groups: [group.com.scatterednotes]
         com.apple.developer.icloud-container-identifiers: [iCloud.com.scatterednotes]
         com.apple.developer.icloud-services: [CloudDocuments]
         com.apple.developer.ubiquity-container-identifiers: [iCloud.com.scatterednotes]
@@ -37,8 +42,8 @@ targets:
       properties:
         CFBundleDisplayName: "Scattered Notes"
         # Same version as the Mac app
-        CFBundleShortVersionString: "1.4.0"
-        CFBundleVersion: "23"
+        CFBundleShortVersionString: &version "1.4.0"
+        CFBundleVersion: &build "23"
         # Uses only the encryption built into iOS, so TestFlight and the App Store need no export paperwork
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
@@ -79,10 +84,43 @@ targets:
         - ScatteredNotesiOSTests
         - ScatteredNotesiOSUITests
 
+  # Share text or a link from another app into a note (see SharedCaptures)
+  ScatteredNotesShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+      - path: Shared
+    entitlements:
+      path: ShareExtension/ScatteredNotesShare.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.scatterednotes]
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: "Scattered Notes"
+        # The App Store takes an extension only with the app's own version and build
+        CFBundleShortVersionString: *version
+        CFBundleVersion: *build
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: com.scatterednotes.ios.share
+      TARGETED_DEVICE_FAMILY: "1,2"
+      GENERATE_INFOPLIST_FILE: "NO"
+      SKIP_INSTALL: "YES"
+
   ScatteredNotesiOSTests:
     type: bundle.unit-test
     platform: iOS
     sources:
+      - path: UnitTests
       - path: ../Tests/ScatteredNotesTests/AgendaTests.swift
       - path: ../Tests/ScatteredNotesTests/NoteSearchTests.swift
       - path: ../Tests/ScatteredNotesTests/NoteBrowseTests.swift

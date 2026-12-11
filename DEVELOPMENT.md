@@ -87,7 +87,7 @@ xcodebuild test -project ScatteredNotesiOS.xcodeproj -scheme ScatteredNotesiOS \
 
 The tests include screen tests (`ios/UITests`) that tap through the Notes screens on a simulator. The app started with `-uiTesting` uses an empty folder of its own, so they never touch real notes.
 
-Running on a device signs with the team in `ios/project.yml`. The icon is drawn by the Mac icon script without the squircle, then flattened because the App Store rejects icons with an alpha channel:
+Running on a device signs with the team in `ios/project.yml`. The app and its share extension (`ios/ShareExtension`, bundle ID `com.scatterednotes.ios.share`) share the App Group `group.com.scatterednotes`, where the extension leaves shared items for the app to file (`ios/Shared/SharedCaptures.swift`). Xcode registers the extension's ID and the group with the team the first time it signs for a device or an archive (`-allowProvisioningUpdates`). The icon is drawn by the Mac icon script without the squircle, then flattened because the App Store rejects icons with an alpha channel:
 
 ```bash
 swift scripts/generate_icon.swift --ios ios/Resources/Assets.xcassets/AppIcon.appiconset/icon_1024.png

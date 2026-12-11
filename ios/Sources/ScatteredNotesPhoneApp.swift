@@ -24,7 +24,11 @@ struct ScatteredNotesPhoneApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             // iOS has no folder watcher, so pick up edits made on other devices when the app comes back
-            if phase == .active { NotesFolder.refresh() }
+            if phase == .active {
+                NotesFolder.refresh()
+                // What other apps shared while the app was away becomes notes
+                SharedCaptureImport.run()
+            }
             // The morning summaries are prepared from the notes as they are when the app is left
             if phase == .background { Task { await MorningReminder.reschedule() } }
         }

@@ -94,6 +94,7 @@ To build it from source instead, install the .NET 10 SDK (`curl -sSL https://dot
 - Four parts: the **Dashboard** (tick to-dos, tap an item to open its note), **Notes** (search, edit, swipe to delete), **Quick Capture** (the pencil on the Dashboard) and **Settings**.
 - If the iPhone is signed in to iCloud, notes are kept in **iCloud Drive → Scattered Notes**, the same folder the Mac app uses, and changes from your Mac show up as they sync.
 - Otherwise, or after **Settings → Use Folder on This iPhone**, notes are saved on the device and show up in the Files app under **Scattered Notes**. **Settings → Choose Folder…** picks any other folder in Files. Picked folders reload when you switch back to the app, and you can pull down to refresh.
+- **Share from another app:** tap **Share → Scattered Notes** in Safari, Messages or any app that shares text or a link. You can edit the text and pick the Inbox or a project. The note is filed the next time you open Scattered Notes, and words such as "tomorrow" count from the day you shared.
 - **Morning summary:** turn on **Settings → Notifications → Morning Summary** and pick a time (8:00 to begin with). Each morning one notification lists what is planned that day and how many to-dos are overdue; tap it to open the Dashboard. Nothing is sent on a day with nothing planned. The summary is prepared when you leave the app and refreshed in the background when iOS allows, so a tick made on the Mac just before may not be counted yet.
 
 ### Android (preview)

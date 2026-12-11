@@ -572,7 +572,8 @@ public final class NoteStorageManager: ObservableObject {
         category: CategoryType = .inbox,
         targetName: String? = nil,
         tags: [String] = [],
-        id: UUID = UUID()
+        id: UUID = UUID(),
+        createdAt: Date = Date()
     ) -> Note {
         // The note carries the name its folder gets
         let targetName = category == .inbox ? targetName : Self.projectName(targetName)
@@ -582,7 +583,7 @@ public final class NoteStorageManager: ObservableObject {
             content: content,
             categoryType: category,
             targetName: targetName,
-            createdAt: Date(),
+            createdAt: createdAt,
             updatedAt: Date(),
             tags: tags
         )
