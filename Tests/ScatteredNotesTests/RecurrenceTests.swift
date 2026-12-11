@@ -194,4 +194,18 @@ final class RecurrenceTests: XCTestCase {
         XCTAssertEqual(snapshot.earlierRepeats.first?.count, 22)
         XCTAssertEqual(snapshot.overdue.first?.date, day(2026, 11, 23))
     }
+
+    // MARK: Stopping a series
+
+    func testTheWordsOfALineDecideWhetherItRepeats() {
+        let now = day(2026, 12, 11)
+        func resolve(_ content: String, previous: String) -> String {
+            AgendaExtractor.resolvingDates(in: content, previous: previous, previousUpdatedAt: now, now: now, calendar: cal)
+        }
+        let saved = "- [ ] water plants every week 🔁 every week 📅 2026-12-11"
+        XCTAssertEqual(resolve("- [ ] water plants every week 📅 2026-12-11", previous: saved), saved,
+                       "the marker comes back while the words still say the line repeats")
+        XCTAssertEqual(resolve("- [ ] water plants 📅 2026-12-11", previous: saved), "- [ ] water plants 📅 2026-12-11",
+                       "taking the repeat words out stops the series")
+    }
 }
