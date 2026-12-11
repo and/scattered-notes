@@ -14,5 +14,9 @@
 	<array>
 		<string>iCloud.com.scatterednotes</string>
 	</array>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.scatterednotes</string>
+	</array>
 </dict>
 </plist>
