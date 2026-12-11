@@ -72,8 +72,13 @@ final class ICloudWatcher {
         for name in [Notification.Name.NSMetadataQueryDidFinishGathering, .NSMetadataQueryDidUpdate] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: query, queue: .main) { [weak self] notification in
                 let changed = Self.changedFiles(in: notification)
+                let missing = Self.missingFiles(in: notification)
                 MainActor.assumeIsolated {
-                    self?.downloadMissing()
+                    if let missing {
+                        missing.forEach { try? FileManager.default.startDownloadingUbiquitousItem(at: $0) }
+                    } else {
+                        self?.downloadMissing()
+                    }
                     onChange(changed)
                 }
             })
@@ -89,6 +94,20 @@ final class ICloudWatcher {
         let items = keys.flatMap { info[$0] as? [NSMetadataItem] ?? [] }
         let urls = items.compactMap { $0.value(forAttribute: NSMetadataItemURLKey) as? URL }
         return urls.isEmpty || urls.count != items.count ? nil : urls
+    }
+
+    /// The notes an update adds or changes that are only in the cloud; nil for the first full list, when
+    /// every note is looked at (`downloadMissing`). Asking iCloud about every note at each update, as each
+    /// save causes one, held up typing.
+    private nonisolated static func missingFiles(in notification: Notification) -> [URL]? {
+        guard notification.name == .NSMetadataQueryDidUpdate else { return nil }
+        let info = notification.userInfo ?? [:]
+        let items = [NSMetadataQueryUpdateAddedItemsKey, NSMetadataQueryUpdateChangedItemsKey].flatMap { info[$0] as? [NSMetadataItem] ?? [] }
+        return items.compactMap { item in
+            guard item.value(forAttribute: NSMetadataUbiquitousItemDownloadingStatusKey) as? String
+                    == NSMetadataUbiquitousItemDownloadingStatusNotDownloaded else { return nil }
+            return item.value(forAttribute: NSMetadataItemURLKey) as? URL
+        }
     }
 
     private func downloadMissing() {
