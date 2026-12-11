@@ -236,7 +236,10 @@ final class DataSafetyTests: XCTestCase {
         let before = manager.loadStats.loadCount
         for word in ["two", "three", "four"] {
             note.content += "\n" + word
+            // As the editor does: look for a version saved elsewhere, then save
+            manager.reloadIfChanged(noteID: note.id)
             manager.save(note: note)
+            manager.reloadIfChanged(noteID: note.id)
             settle()
         }
         XCTAssertEqual(manager.loadStats.loadCount, before, "the app's own saves are not read back")

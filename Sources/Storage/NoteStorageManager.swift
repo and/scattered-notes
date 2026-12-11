@@ -416,7 +416,7 @@ public final class NoteStorageManager: ObservableObject {
     /// The parsed note at `file`, read from disk only when the file changed since it was last parsed.
     /// A note that is only in iCloud and was never read is left out until it has downloaded.
     private func cachedOrParsedNote(at file: URL) -> Note? {
-        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemHasUnresolvedConflictsKey])
+        let values = try? Self.current(file).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemHasUnresolvedConflictsKey])
         let modified = values?.contentModificationDate ?? .distantPast
         let size = values?.fileSize ?? -1
         if values?.ubiquitousItemHasUnresolvedConflicts == true { filesWithConflicts.append(file) }
@@ -1456,7 +1456,7 @@ public final class NoteStorageManager: ObservableObject {
     /// another device saved it and the change was not reported. Costs one file lookup when nothing changed.
     public func reloadIfChanged(noteID id: UUID) {
         guard let path = notes.first(where: { $0.id == id })?.filePath else { return }
-        let values = try? path.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let values = try? Self.current(path).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         guard let cached = fileCache[path.path], let values,
               cached.modified == values.contentModificationDate, cached.size == values.fileSize else {
             // A known change, so read it now, even while the app's own write settles: the editor checks
@@ -1466,9 +1466,18 @@ public final class NoteStorageManager: ObservableObject {
         }
     }
 
+    /// The file as it is now. A URL keeps the resource values it read, so the check before a save would
+    /// otherwise give the date from before the write to the cache, and every later check would see a
+    /// change and read the whole folder again
+    private static func current(_ url: URL) -> URL {
+        var fresh = url
+        fresh.removeAllCachedResourceValues()
+        return fresh
+    }
+
     @discardableResult
     private func remember(fileAt url: URL, holding markdown: String) -> Note? {
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let values = try? Self.current(url).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         guard let modified = values?.contentModificationDate, let size = values?.fileSize else { return nil }
         let note = Note.parse(from: markdown, fileURL: url, idWhenMissing: Self.stableID(forFile: url, in: rootURL))
         fileCache[url.path] = CachedFile(modified: modified, size: size, note: note)
