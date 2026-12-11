@@ -1387,10 +1387,10 @@ public final class NoteStorageManager: ObservableObject {
     private func startWatching() {
         stopWatching()
         #if os(macOS)
-        folderWatcher = FolderWatcher(url: rootURL) { [weak self] in self?.reloadFromDisk() }
+        folderWatcher = FolderWatcher(url: rootURL) { [weak self] paths in self?.reloadFromDisk(changed: paths) }
         #endif
         if ICloudFolder.contains(rootURL) {
-            iCloudWatcher = ICloudWatcher { [weak self] in self?.reloadFromDisk() }
+            iCloudWatcher = ICloudWatcher { [weak self] urls in self?.reloadFromDisk(changed: urls?.map(\.path)) }
         }
     }
 
@@ -1412,12 +1412,44 @@ public final class NoteStorageManager: ObservableObject {
 
     /// Re-reads the notes folder: only files whose modification date or size changed are read again,
     /// so this is cheap. While the app's own write settles, the reload waits for it instead of being dropped.
-    public func reloadFromDisk() {
+    ///
+    /// `changed` are the paths the watchers say changed. When each one is a note file already held as it
+    /// is on disk, which is what the app's own save looks like when it is reported back, nothing is read.
+    /// A full read, even of unchanged files, asks iCloud about each one, and ran after every pause in typing.
+    public func reloadFromDisk(changed: [String]? = nil) {
+        if let changed, holdsAsTheyAre(changed) { return }
         if internalOperations > 0 {
             reloadPending = true
         } else {
             loadAll()
         }
+    }
+
+    /// Whether each path is a note file read or written by the app and not changed since
+    func holdsAsTheyAre(_ paths: [String]) -> Bool {
+        guard !paths.isEmpty else { return false }
+        return paths.allSatisfy { path in
+            // The temporary file of a safe save ("note.md.sb-1a2b3c4d-xYz12"), renamed over the note at once
+            if path.contains(".md.sb-"), !FileManager.default.fileExists(atPath: path) { return true }
+            guard path.lowercased().hasSuffix(".md") else { return false }
+            let url = URL(fileURLWithPath: path)
+            guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) else { return false }
+            // The watchers give the path with symbolic links resolved ("/private/var/…" for "/var/…"), which
+            // need not be the spelling the file was read or written under
+            let spellings = Set([path, url.resolvingSymlinksInPath().path, url.standardizedFileURL.path, Self.unresolved(path)])
+            return spellings.contains { spelling in
+                guard let cached = fileCache[spelling] else { return false }
+                return values.contentModificationDate == cached.modified && values.fileSize == cached.size
+            }
+        }
+    }
+
+    /// "/private/var/…" as "/var/…", the spelling a path in the temporary folder is usually given in
+    private static func unresolved(_ path: String) -> String {
+        for top in ["/var/", "/tmp/", "/etc/"] where path.hasPrefix("/private" + top) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
     }
 
     /// Re-reads the folder when the file of note `id` changed on disk since it was last read, e.g. when
