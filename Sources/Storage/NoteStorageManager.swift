@@ -56,8 +56,10 @@ public final class NoteStorageManager: ObservableObject {
     /// The files the last `loadAll()` left unread because they are only in iCloud
     private var filesOnlyInICloud: [URL] = []
     private var iCloudWait: Task<Void, Never>?
-    /// The note files the last `loadAll()` found with versions iCloud could not merge
+    /// The note files the last look at iCloud found with versions it could not merge
     private var filesWithConflicts: [URL] = []
+    private var lookingForConflicts = false
+    private var lookForConflictsAgain = false
     private var keepingConflictVersions = false
 
     /// Agenda items per note, valid while the note's text and update time are unchanged, because the
@@ -295,9 +297,8 @@ public final class NoteStorageManager: ObservableObject {
         setupDirectories()
         let fileManager = FileManager.default
         filesOnlyInICloud = []
-        filesWithConflicts = []
         defer {
-            keepConflictVersions()
+            lookForConflictVersions()
             let waiting = filesOnlyInICloud.filter { $0.pathExtension.lowercased() == "md" }.count
             if waiting != notesWaitingForICloud { notesWaitingForICloud = waiting }
             waitForICloudDownloads()
@@ -395,7 +396,7 @@ public final class NoteStorageManager: ObservableObject {
     
     private func loadNotesInDirectory(_ directory: URL, defaultCategory: CategoryType, targetName: String?) -> [Note] {
         let fileManager = FileManager.default
-        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemHasUnresolvedConflictsKey], options: [.skipsHiddenFiles]) else {
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles]) else {
             return []
         }
         
@@ -416,16 +417,18 @@ public final class NoteStorageManager: ObservableObject {
     /// The parsed note at `file`, read from disk only when the file changed since it was last parsed.
     /// A note that is only in iCloud and was never read is left out until it has downloaded.
     private func cachedOrParsedNote(at file: URL) -> Note? {
-        let values = try? Self.current(file).resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemHasUnresolvedConflictsKey])
+        // A URL from listing the folder carries these values as they are now. Nothing here asks iCloud about
+        // a file already held: each such question takes about 4 ms, so a folder of 137 notes held up the
+        // app for half a second at every reload.
+        let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         let modified = values?.contentModificationDate ?? .distantPast
         let size = values?.fileSize ?? -1
-        if values?.ubiquitousItemHasUnresolvedConflicts == true { filesWithConflicts.append(file) }
         if let cached = fileCache[file.path], cached.modified == modified, cached.size == size {
             return cached.note
         }
         // A note read before that changed on another device is still read now, though the read waits
         // for its download: the editor must never save over a version it has not seen
-        if values?.ubiquitousItemDownloadingStatus == .notDownloaded, fileCache[file.path] == nil {
+        if fileCache[file.path] == nil, Self.isOnlyInICloud(file) {
             try? FileManager.default.startDownloadingUbiquitousItem(at: file)
             filesOnlyInICloud.append(file)
             return nil
@@ -455,6 +458,9 @@ public final class NoteStorageManager: ObservableObject {
     }
 
     private static func isOnlyInICloud(_ file: URL) -> Bool {
+        // The disk marks a file whose contents are not on it, which is much quicker to read than asking iCloud
+        var info = stat()
+        if lstat(file.path, &info) == 0, info.st_flags & UInt32(SF_DATALESS) != 0 { return true }
         // A new URL, because a URL keeps the values it was first asked for
         let values = try? URL(fileURLWithPath: file.path).resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
         return values?.ubiquitousItemDownloadingStatus == .notDownloaded
@@ -522,6 +528,33 @@ public final class NoteStorageManager: ObservableObject {
                              bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
         let title = (other.title.isEmpty ? other.displayTitle : other.title) + " (conflicting copy)"
         return Note(id: id, title: title, content: other.content, categoryType: note.categoryType, targetName: note.targetName)
+    }
+
+    /// Asks iCloud, off the main thread, which notes have a version it could not merge, and keeps those
+    /// versions. One look at a time: a reload during a look asks for one more after it.
+    private func lookForConflictVersions() {
+        guard !lookingForConflicts else {
+            lookForConflictsAgain = true
+            return
+        }
+        let files = fileCache.keys.map { URL(fileURLWithPath: $0) }
+        guard !files.isEmpty else { return }
+        lookingForConflicts = true
+        Task { [weak self] in
+            let found = await Task.detached(priority: .utility) {
+                files.filter {
+                    (try? $0.resourceValues(forKeys: [.ubiquitousItemHasUnresolvedConflictsKey]))?.ubiquitousItemHasUnresolvedConflicts == true
+                }
+            }.value
+            guard let self else { return }
+            self.lookingForConflicts = false
+            self.filesWithConflicts = found
+            self.keepConflictVersions()
+            if self.lookForConflictsAgain {
+                self.lookForConflictsAgain = false
+                self.lookForConflictVersions()
+            }
+        }
     }
 
     /// Saves each version iCloud could not merge as a "(conflicting copy)" note beside its note, then
