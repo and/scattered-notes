@@ -27,7 +27,7 @@ struct ScatteredNotesPhoneApp: App {
             if phase == .active {
                 NotesFolder.refresh()
                 // What other apps shared while the app was away becomes notes
-                SharedCaptureImport.run()
+                Task { await SharedCaptureImport.run() }
             }
             // The morning summaries are prepared from the notes as they are when the app is left
             if phase == .background { Task { await MorningReminder.reschedule() } }
