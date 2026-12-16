@@ -9,6 +9,7 @@ struct NotesScreen: View {
     @State private var path = NavigationPath()
     @State private var namingProject = false
     @State private var newProjectName = ""
+    @State private var pinFailed = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -23,7 +24,9 @@ struct NotesScreen: View {
                         Section("Projects") {
                             ForEach(storage.projects) { project in
                                 FolderRow(place: .project(project.name), icon: project.iconName,
-                                          count: NoteBrowse.count(project: project.name, in: notes))
+                                          count: NoteBrowse.count(project: project.name, in: notes), isPinned: project.isPinned)
+                                    .swipeActions(edge: .leading) { pinButton(project).tint(.orange) }
+                                    .contextMenu { pinButton(project) }
                             }
                         }
                     }
@@ -76,6 +79,19 @@ struct NotesScreen: View {
                 Button("Create") { storage.createProject(name: newProjectName) }
                 Button("Cancel", role: .cancel) {}
             }
+            .alert("The project could not be pinned or unpinned", isPresented: $pinFailed) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Its folder could not be written to, or is still coming from iCloud. Try again in a moment.")
+            }
+        }
+    }
+
+    private func pinButton(_ project: ProjectArea) -> some View {
+        Button {
+            if !storage.togglePin(project: project) { pinFailed = true }
+        } label: {
+            Label(project.isPinned ? "Unpin" : "Pin", systemImage: project.isPinned ? "pin.slash" : "pin")
         }
     }
 }
@@ -90,17 +106,19 @@ private struct FolderRow: View {
     let place: NoteBrowse.Place
     let icon: String
     let count: Int
+    var isPinned = false
 
     var body: some View {
         NavigationLink(value: place) {
             HStack {
                 Label(place.title, systemImage: icon)
+                if isPinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.orange) }
                 Spacer()
                 Text("\(count)").foregroundStyle(.secondary)
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(place.title), \(count) notes")
+        .accessibilityLabel("\(place.title), \(count) notes" + (isPinned ? ", pinned" : ""))
     }
 }
 
