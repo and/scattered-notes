@@ -84,7 +84,7 @@ targets:
         - ScatteredNotesiOSTests
         - ScatteredNotesiOSUITests
 
-  # Share text or a link from another app into a note (see SharedCaptures)
+  # Share text, a link or photos from another app into a note (see SharedCaptures)
   ScatteredNotesShare:
     type: app-extension
     platform: iOS
@@ -110,6 +110,7 @@ targets:
             NSExtensionActivationRule:
               NSExtensionActivationSupportsText: true
               NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 20
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.scatterednotes.ios.share
       TARGETED_DEVICE_FAMILY: "1,2"
