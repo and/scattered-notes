@@ -1,6 +1,6 @@
 import Foundation
 
-/// Text shared into Scattered Notes from another app, waiting for the app to file it as a note.
+/// Text, a link or photos shared into Scattered Notes from another app, waiting for the app to file it as a note.
 ///
 /// The share extension cannot reach every notes folder: a folder picked in Files is open to the app only
 /// through its own bookmark, and the folder on this device is inside the app. So the extension writes each
@@ -14,12 +14,26 @@ public struct SharedCapture: Codable, Equatable, Sendable {
     public var project: String?
     /// When it was shared: words such as "tomorrow" are read from this day, not the day the app files it
     public var createdAt: Date
+    /// The names of the photos' files, kept beside the item in the queue. They are as the other app gave
+    /// them: the app makes them smaller when it files them, since an extension has little memory.
+    public var photos: [String]
 
-    public init(id: UUID = UUID(), content: String, project: String? = nil, createdAt: Date = Date()) {
+    public init(id: UUID = UUID(), content: String, project: String? = nil, createdAt: Date = Date(), photos: [String] = []) {
         self.id = id
         self.content = content
         self.project = project
         self.createdAt = createdAt
+        self.photos = photos
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        content = try values.decode(String.self, forKey: .content)
+        project = try values.decodeIfPresent(String.self, forKey: .project)
+        createdAt = try values.decode(Date.self, forKey: .createdAt)
+        // Items queued by a version that took only text have none
+        photos = try values.decodeIfPresent([String].self, forKey: .photos) ?? []
     }
 }
 
@@ -43,12 +57,24 @@ public struct SharedCaptures: Sendable {
     // MARK: The share extension's side
 
     /// Puts a shared item in the queue. Each item is a file of its own, written whole, so the app never
-    /// reads half of one.
-    public func add(_ capture: SharedCapture) throws {
-        try FileManager.default.createDirectory(at: queueFolder, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        try encoder.encode(capture).write(to: queueFolder.appendingPathComponent(capture.id.uuidString + ".json"), options: .atomic)
+    /// reads half of one. `photos` are copied in first, so an item in the queue always has its photos.
+    public func add(_ capture: SharedCapture, photos: [URL] = []) throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: queueFolder, withIntermediateDirectories: true)
+        var capture = capture
+        do {
+            for (index, photo) in photos.enumerated() {
+                let name = "\(capture.id.uuidString)-\(index + 1).\(photo.pathExtension)"
+                capture.photos.append(name)
+                try fileManager.copyItem(at: photo, to: queueFolder.appendingPathComponent(name))
+            }
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            try encoder.encode(capture).write(to: queueFolder.appendingPathComponent(capture.id.uuidString + ".json"), options: .atomic)
+        } catch {
+            removePhotos(of: capture)
+            throw error
+        }
     }
 
     /// The project names the app left last, for the "Save to" list
@@ -75,8 +101,18 @@ public struct SharedCaptures: Sendable {
             .sorted { $0.createdAt < $1.createdAt }
     }
 
+    /// Where an item's photos are while it waits
+    public func photoFiles(of capture: SharedCapture) -> [URL] {
+        capture.photos.map { queueFolder.appendingPathComponent(($0 as NSString).lastPathComponent) }
+    }
+
+    private func removePhotos(of capture: SharedCapture) {
+        photoFiles(of: capture).forEach { try? FileManager.default.removeItem(at: $0) }
+    }
+
     /// Takes an item out of the queue once it is a note
     public func remove(_ capture: SharedCapture) {
+        removePhotos(of: capture)
         try? FileManager.default.removeItem(at: queueFolder.appendingPathComponent(capture.id.uuidString + ".json"))
     }
 
