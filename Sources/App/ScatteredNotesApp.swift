@@ -1,6 +1,5 @@
 import SwiftUI
 
-@main
 struct ScatteredNotesApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var storageManager = NoteStorageManager.shared

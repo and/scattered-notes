@@ -199,6 +199,26 @@ It reads every note and lists the lines that need action:
 
 ---
 
+## AI apps (Mac)
+
+AI apps on your Mac can search, read and add to your notes through a small server built into Scattered Notes (the Model Context Protocol, MCP). It is off until you turn it on.
+
+1. Open **Settings → AI Apps → Access and Activity…** and turn on reading, and adding if you want it.
+2. Connect the app:
+   - **Claude Desktop**: click **Copy Setup for Claude Desktop**. In Claude, open **Settings → Developer → Edit Config**, paste inside `"mcpServers"`, and restart Claude.
+   - **ChatGPT**: click **Copy Setup for ChatGPT**, paste at the end of `~/.codex/config.toml`, and restart ChatGPT.
+
+| Can | Can't |
+| :--- | :--- |
+| Search, list and read notes, projects and to-dos | Delete a note |
+| Create a note and add text at the end of one, if you allow it | Change text already in a note |
+
+**Activity** lists each time an app connected or asked for something: when, which app, which model, what it searched for and which notes it got. It is kept in `~/Library/Application Support/ScatteredNotes/ai-activity.jsonl`, on this Mac only, and is never cleared by the app. A request that can't be logged is refused. macOS tells Scattered Notes which app started the server. The model is known only when the app or the model states it, so it can be missing or wrong.
+
+The server runs only while an AI app uses it and does not listen on the network. Apps that connect only to servers on the internet can't use it.
+
+---
+
 ## Privacy
 
 Scattered Notes collects no data. See [PRIVACY.md](PRIVACY.md).

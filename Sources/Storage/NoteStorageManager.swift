@@ -35,6 +35,7 @@ public final class NoteStorageManager: ObservableObject {
     private var reloadPending = false
     private var cancellables = Set<AnyCancellable>()
     private let enableFileWatcher: Bool
+    private let tidiesFolder: Bool
 
     /// Parsed notes by file path, reused by `loadAll()` while a file's modification date and size are
     /// unchanged, so a reload only reads the files that changed
@@ -120,8 +121,12 @@ public final class NoteStorageManager: ObservableObject {
     /// `readsInBackground`: the first read of the folder, which opens every note's file, runs off the
     /// main thread, so the first screen is there at once however many notes there are. `notes` fills in
     /// when it is done (see `isReadingNotes`).
-    public init(settings: AppSettings = .shared, enableFileWatcher: Bool = true, readsInBackground: Bool = false) {
+    ///
+    /// `tidiesFolder`: whether reading the folder also settles iCloud conflicts and moves notes out of old areas.
+    /// Off for the server for AI apps, which runs beside the app: two processes doing it would make copies twice.
+    public init(settings: AppSettings = .shared, enableFileWatcher: Bool = true, readsInBackground: Bool = false, tidiesFolder: Bool = true) {
         self.settings = settings
+        self.tidiesFolder = tidiesFolder
         self.enableFileWatcher = enableFileWatcher
         setupDirectories()
         if readsInBackground {
@@ -300,7 +305,7 @@ public final class NoteStorageManager: ObservableObject {
         let fileManager = FileManager.default
         filesOnlyInICloud = []
         defer {
-            lookForConflictVersions()
+            if tidiesFolder { lookForConflictVersions() }
             let waiting = filesOnlyInICloud.filter { $0.pathExtension.lowercased() == "md" }.count
             if waiting != notesWaitingForICloud { notesWaitingForICloud = waiting }
             waitForICloudDownloads()
@@ -386,7 +391,7 @@ public final class NoteStorageManager: ObservableObject {
         // the link indexes are made again. Most reloads find nothing new (the folder events of the app's
         // own save, a sync service touching a file), so then nothing is set.
         if sorted != notes { notes = sorted }
-        if FileManager.default.fileExists(atPath: areasURL.path) || notes.contains(where: { $0.categoryType == .area }) {
+        if tidiesFolder, FileManager.default.fileExists(atPath: areasURL.path) || notes.contains(where: { $0.categoryType == .area }) {
             migrateAreasToTags()
         }
     }
