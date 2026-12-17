@@ -43,7 +43,7 @@ targets:
         CFBundleDisplayName: "Scattered Notes"
         # Same version as the Mac app
         CFBundleShortVersionString: &version "1.4.0"
-        CFBundleVersion: &build "23"
+        CFBundleVersion: &build "24"
         # Uses only the encryption built into iOS, so TestFlight and the App Store need no export paperwork
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
