@@ -76,6 +76,7 @@ public struct SidebarView: View {
     @State private var showingNewProjectDialog: Bool = false
     @State private var itemToDelete: ProjectArea? = nil
     @State private var showingDeleteAlert: Bool = false
+    @State private var showingPinFailure = false
     
     public init(selection: Binding<SidebarSelection>, focusRequest: Binding<MainPane?> = .constant(nil), hasFocus: Binding<Bool> = .constant(false), onMoveRight: @escaping () -> Void = {},
                 onDropNote: @escaping (UUID, SidebarSelection) -> Bool = { _, _ in false },
@@ -169,7 +170,15 @@ public struct SidebarView: View {
                 ForEach(storageManager.projects) { project in
                     NavigationLink(value: SidebarSelection.project(name: project.name)) {
                         Label {
-                            Text(project.name)
+                            HStack(spacing: 4) {
+                                Text(project.name)
+                                if project.isPinned {
+                                    Image(systemName: "pin.fill")
+                                        .font(.system(size: 9))
+                                        .prominenceAwareColor(.wcagSecondaryText)
+                                        .accessibilityLabel("Pinned")
+                                }
+                            }
                         } icon: {
                             Image(systemName: project.iconName)
                                 .prominenceAwareColor(.wcagPurple)
@@ -178,6 +187,11 @@ public struct SidebarView: View {
                     }
                     .modifier(NoteDropTarget(selection: .project(name: project.name), highlighted: $dropHighlight, onDrop: onDropNote))
                     .contextMenu {
+                        Button {
+                            if !storageManager.togglePin(project: project) { showingPinFailure = true }
+                        } label: {
+                            Label(project.isPinned ? "Unpin Project" : "Pin Project", systemImage: project.isPinned ? "pin.slash" : "pin")
+                        }
                         Button("Reveal in Finder") {
                             let url = storageManager.projectsURL.appendingPathComponent(project.name)
                             NSWorkspace.shared.activateFileViewerSelecting([url])
@@ -304,6 +318,11 @@ public struct SidebarView: View {
                     selection = .project(name: made)
                 }
             }
+        }
+        .alert("The project could not be pinned or unpinned", isPresented: $showingPinFailure) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Its folder could not be written to, or is still coming from iCloud. Try again in a moment.")
         }
         .alert("Delete Project?", isPresented: $showingDeleteAlert) {
             Button("Cancel", role: .cancel) {}

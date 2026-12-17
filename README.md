@@ -191,6 +191,8 @@ It reads every note and lists the lines that need action:
 
 **Move a note by dragging it** from the list onto a project, or onto the Inbox, in the sidebar. `⌘ + Z` moves it back.
 
+**Pin a project** to keep it at the top of the project list, also where you pick a project for a note. Mac: right-click it in the sidebar and choose **Pin Project**. iPhone: swipe it to the right, or hold it, in **Folders**. The pin is kept in the project's folder, so your other Macs and iPhones show it too.
+
 **Project dashboards**: selecting a project or area in the sidebar opens a dashboard with only that project's to-dos and dates. Open a note from the list to edit it; **<Project> Dashboard** at the top of the list brings the dashboard back.
 
 **Completing items**: click the circle next to an item on the dashboard or in the note's agenda column (right margin of the editor, toggled with the sidebar button). Completing a plain dated line turns it into a checked item (`- [x] ...`) in the note.

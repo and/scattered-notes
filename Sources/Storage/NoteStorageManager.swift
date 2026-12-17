@@ -208,13 +208,15 @@ public final class NoteStorageManager: ObservableObject {
                   !Self.appFolders.contains(dir.lastPathComponent.lowercased()) else { return nil }
             let files = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
             guard files.contains(where: { $0.pathExtension.lowercased() == "md" }) else { return nil }
-            var icon: String?
-            if let data = localData(at: dir.appendingPathComponent(".metadata.json")),
-               let dict = try? JSONDecoder().decode([String: String].self, from: data) {
-                icon = dict["icon"]
-            }
-            return ProjectArea(name: dir.lastPathComponent, type: .project, customIcon: icon)
+            return project(at: dir)
         }
+    }
+
+    /// The project a folder is, with the icon and pin kept in its `.metadata.json`
+    private func project(at dir: URL) -> ProjectArea {
+        let metadata = localData(at: dir.appendingPathComponent(".metadata.json"))
+            .flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        return ProjectArea(name: dir.lastPathComponent, type: .project, customIcon: metadata["icon"], isPinned: metadata["pinned"] == "true")
     }
 
     private func isLooseFolder(_ name: String) -> Bool {
@@ -310,12 +312,7 @@ public final class NoteStorageManager: ObservableObject {
             for dir in projectDirs {
                 var isDir: ObjCBool = false
                 if fileManager.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue {
-                    var customIcon: String? = nil
-                    if let data = localData(at: dir.appendingPathComponent(".metadata.json")),
-                       let dict = try? JSONDecoder().decode([String: String].self, from: data) {
-                        customIcon = dict["icon"]
-                    }
-                    discoveredProjects.append(ProjectArea(name: dir.lastPathComponent, type: .project, customIcon: customIcon))
+                    discoveredProjects.append(project(at: dir))
                 }
             }
         }
@@ -360,7 +357,7 @@ public final class NoteStorageManager: ObservableObject {
             if found.contains(where: { $0.categoryType != .area }), looseFolders[name.lowercased()] == nil {
                 looseFolders[name.lowercased()] = dir
                 if !discoveredProjects.contains(where: { $0.name.lowercased() == name.lowercased() }) {
-                    discoveredProjects.append(ProjectArea(name: name, type: .project, customIcon: nil))
+                    discoveredProjects.append(project(at: dir))
                     publish(projects: discoveredProjects)
                 }
             }
@@ -1019,6 +1016,35 @@ public final class NoteStorageManager: ObservableObject {
         return trimmed
     }
     
+    /// Pins a project, or unpins it. The pin is kept beside the project's icon in its folder, so it goes
+    /// along to the person's other devices. Returns whether it could be written.
+    @discardableResult
+    public func togglePin(project: ProjectArea) -> Bool {
+        guard Self.projectName(project.name) == project.name else { return false }
+        var dir = projectsURL.appendingPathComponent(project.name, isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            guard let folder = looseFolders[project.name.lowercased()] else { return false }
+            dir = folder
+        }
+        let file = dir.appendingPathComponent(".metadata.json")
+        // Text values, as older versions of the app read the file that way and would lose the icon otherwise
+        var metadata: [String: String] = [:]
+        if FileManager.default.fileExists(atPath: file.path) {
+            // Never written over unread: it holds the icon, and may still be only in iCloud
+            guard let data = localData(at: file), let held = try? JSONDecoder().decode([String: String].self, from: data) else { return false }
+            metadata = held
+        }
+        metadata["pinned"] = project.isPinned ? nil : "true"
+        do {
+            let data = try JSONEncoder().encode(metadata)
+            try coordinate(writingTo: file) { try data.write(to: $0, options: .atomic) }
+        } catch {
+            return false
+        }
+        loadAll()
+        return true
+    }
+
     public func deleteProject(name: String) {
         // A name that is not one folder name is no project; as a path it could point anywhere
         guard Self.projectName(name) == name else { return }
@@ -1407,7 +1433,10 @@ public final class NoteStorageManager: ObservableObject {
     }
 
     private func publish(projects found: [ProjectArea]) {
-        let sorted = found.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        // Pinned first, then by name
+        let sorted = found.sorted {
+            $0.isPinned != $1.isPinned ? $0.isPinned : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
         if sorted != projects { projects = sorted }
     }
     

@@ -27,12 +27,15 @@ public struct ProjectArea: Identifiable, Hashable, Codable, Sendable {
     public var name: String
     public var type: CategoryType
     public var customIcon: String?
+    /// Pinned projects come first wherever projects are listed
+    public var isPinned: Bool
     
-    public init(name: String, type: CategoryType, customIcon: String? = nil) {
+    public init(name: String, type: CategoryType, customIcon: String? = nil, isPinned: Bool = false) {
         self.id = "\(type.rawValue):\(name.lowercased())"
         self.name = name
         self.type = type
         self.customIcon = customIcon
+        self.isPinned = isPinned
     }
     
     public var iconName: String {

@@ -288,6 +288,47 @@ final class DataSafetyTests: XCTestCase {
     }
 
     @MainActor
+    func testAPinnedProjectComesFirstAndKeepsItsIcon() throws {
+        let root = makeRoot()
+        let manager = makeManager(root: root)
+        manager.createProject(name: "Apples")
+        manager.createProject(name: "Website", icon: "globe")
+        // A folder of the vault's own, as in Obsidian, can be pinned too
+        let journal = root.appendingPathComponent("Journal", isDirectory: true)
+        try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+        try "Slept well".write(to: journal.appendingPathComponent("Monday.md"), atomically: true, encoding: .utf8)
+        manager.loadAll()
+        XCTAssertEqual(manager.projects.map(\.name), ["Apples", "Journal", "Website"])
+
+        for name in ["Website", "Journal"] {
+            XCTAssertTrue(manager.togglePin(project: try XCTUnwrap(manager.projects.first { $0.name == name })))
+        }
+        XCTAssertEqual(manager.projects.map(\.name), ["Journal", "Website", "Apples"])
+
+        // The same at the next launch, or on another device
+        let later = makeManager(root: root)
+        XCTAssertEqual(later.projects.map(\.name), ["Journal", "Website", "Apples"])
+        let website = try XCTUnwrap(later.projects.first { $0.name == "Website" })
+        XCTAssertTrue(website.isPinned)
+        XCTAssertEqual(website.customIcon, "globe")
+
+        XCTAssertTrue(later.togglePin(project: website))
+        XCTAssertEqual(later.projects.map(\.name), ["Journal", "Apples", "Website"])
+        XCTAssertEqual(later.projects.last?.customIcon, "globe")
+    }
+
+    @MainActor
+    func testPinningNeverWritesOverAFileItCannotRead() throws {
+        let root = makeRoot()
+        let manager = makeManager(root: root)
+        manager.createProject(name: "Website")
+        let file = root.appendingPathComponent("Projects/Website/.metadata.json")
+        try Data("not what the app writes".utf8).write(to: file)
+        XCTAssertFalse(manager.togglePin(project: try XCTUnwrap(manager.projects.first)))
+        XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "not what the app writes")
+    }
+
+    @MainActor
     func testANoteIsStillDeletedWhereThereIsNoTrash() throws {
         struct NoTrash: Error {}
         let manager = makeManager(root: makeRoot())
