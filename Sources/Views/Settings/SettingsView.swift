@@ -83,6 +83,8 @@ public struct SettingsView: View {
     @ObservedObject var hotKeys = GlobalHotKeyManager.shared
     @ObservedObject var updates = UpdateChecker.shared
 
+    @State private var showsAIAccess = false
+
     public init() {}
 
     public var body: some View {
@@ -131,6 +133,14 @@ public struct SettingsView: View {
                 Text("The Links column lists notes about the same thing even when the words differ, such as \"dentist\" and \"teeth appointment\". It uses the word model built into macOS, runs on this Mac and sends nothing anywhere. English only, and only a guess: it never changes a note.")
                     .font(.caption)
                     .foregroundColor(.wcagSecondaryText)
+            }
+
+            Section("AI Apps") {
+                HStack {
+                    Text("Claude, ChatGPT and other AI apps on this Mac")
+                    Spacer()
+                    Button("Access and Activity…") { showsAIAccess = true }
+                }
             }
 
             Section("Global Shortcuts") {
@@ -183,8 +193,9 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        // All of it when the screen is tall enough; on a smaller one the form scrolls
+        .frame(width: 520, height: min(1110, (NSScreen.main?.visibleFrame.height ?? 800) - 60))
+        .sheet(isPresented: $showsAIAccess) { AIAccessView() }
     }
 
     private func shortcutRow(

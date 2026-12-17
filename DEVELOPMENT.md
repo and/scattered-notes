@@ -36,6 +36,16 @@ The Mac and iOS apps share an iCloud container, `iCloud.com.scatterednotes`, whi
 
 Only signed builds carry the iCloud entitlement. `make build` and the tests are unsigned, so they never see the container and the "Use iCloud Drive" button says iCloud isn't available. `scripts/release.sh` adds `Sources/App/ScatteredNotes.entitlements`; the iOS target has it in `ios/project.yml`. In the Apple Developer website, the App IDs `com.scatterednotes.app` and `com.scatterednotes.ios` must have iCloud on, with the container `iCloud.com.scatterednotes` ticked.
 
+### Server for AI apps
+
+`Sources/AIAccess` is the MCP server. It is the app's own program started with `--mcp` (see `Sources/App/Main.swift`), so it shares the app's settings, iCloud access and signature. Try it by hand:
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | build/DerivedData/Build/Products/Debug/ScatteredNotes.app/Contents/MacOS/ScatteredNotes --mcp
+```
+
+A debug build has its own settings, permissions and log (`~/Library/Application Support/ScatteredNotes Debug`).
+
 ## Tests
 
 ```bash
